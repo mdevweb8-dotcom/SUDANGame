@@ -28,7 +28,7 @@ export function GameHUD({ engine }: GameHUDProps) {
   const performance = useGameStore((s) => s.performance);
   const showFps = useGameStore((s) => s.globalSettings.showFps);
   const alwaysShowTouchControls = useGameStore((s) => s.globalSettings.alwaysShowTouchControls);
-  const vehicleTelemetry = useGameStore((s) => s.vehicleTelemetry);
+  const isInVehicle = useGameStore((s) => s.vehicleTelemetry !== null);
   const activeModal = useGameStore((s) => s.activeModal);
   const stamina = useGameStore((s) => s.stamina);
   const hunger = useGameStore((s) => s.hunger);
@@ -57,7 +57,7 @@ export function GameHUD({ engine }: GameHUDProps) {
 
   useEffect(() => {
     if (
-      vehicleTelemetry !== null ||
+      isInVehicle ||
       activeModal !== 'none' ||
       !nearbyPrompt ||
       nearbyPrompt.type !== 'vehicle' ||
@@ -67,7 +67,7 @@ export function GameHUD({ engine }: GameHUDProps) {
         setVehicleMenuId(null);
       }
     }
-  }, [nearbyPrompt, vehicleMenuId, vehicleTelemetry, activeModal]);
+  }, [nearbyPrompt, vehicleMenuId, isInVehicle, activeModal]);
 
   if (!activePlayer) return null;
 
@@ -162,7 +162,7 @@ export function GameHUD({ engine }: GameHUDProps) {
                 <Backpack className="w-4 h-4 text-[#d69f4c]" />
               </button>
 
-              {!vehicleTelemetry && (
+              {!isInVehicle && (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -239,7 +239,7 @@ export function GameHUD({ engine }: GameHUDProps) {
           </div>
 
           {/* Upper-Center Toast: flows directly underneath top HUD bar with zero overlap */}
-          {!vehicleTelemetry && dialogueToast && (
+          {!isInVehicle && dialogueToast && (
             <div className="pointer-events-none self-center max-w-md w-[92vw] sm:w-full px-1">
               <div className="pointer-events-auto rounded-xl bg-[#16120f]/95 border border-[#c88a36]/55 px-3.5 py-2.5 shadow-2xl">
                 <div className="flex items-center justify-between gap-2 mb-1">
@@ -264,7 +264,7 @@ export function GameHUD({ engine }: GameHUDProps) {
         </div>
 
         {/* Bottom Contextual Interaction Prompt (On-foot, raised safely above touch controls on mobile) */}
-        {!vehicleTelemetry && (
+        {!isInVehicle && (
           <div
             className={`flex flex-col items-center gap-2 ${
               hasTouchControls
@@ -373,7 +373,7 @@ export function GameHUD({ engine }: GameHUDProps) {
         )}
 
         {/* Dialogue toast while riding/driving */}
-        {vehicleTelemetry && dialogueToast && (
+        {isInVehicle && dialogueToast && (
           <div className="pointer-events-auto self-center max-w-md w-[90vw] sm:w-full rounded-xl bg-[#16120f]/95 border border-[#c88a36]/45 px-4 py-2.5 shadow-2xl mb-16">
             <div className="flex items-center justify-between gap-2 mb-0.5">
               <span className="text-xs font-bold text-[#e6b360]">{dialogueToast.speakerAr}</span>

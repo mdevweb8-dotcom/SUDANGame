@@ -16,8 +16,8 @@ interface MobileTouchControlsProps {
  */
 export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
   const settings = useGameStore((s) => s.globalSettings);
-  const vehicleTelemetry = useGameStore((s) => s.vehicleTelemetry);
-  const activeModal = useGameStore((s) => s.activeModal);
+  const isInVehicle = useGameStore((s) => s.vehicleTelemetry !== null);
+  const isModalOpen = useGameStore((s) => s.activeModal !== 'none');
   const layout = useViewportLayout();
 
   const [sprintActive, setSprintActive] = useState(false);
@@ -42,28 +42,28 @@ export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
   }, [engine]);
 
   useEffect(() => {
-    if (vehicleTelemetry !== null) {
+    if (isInVehicle) {
       setCrouchActive(false);
       setSprintActive(false);
       engine?.input.setSprintToggled(false);
       engine?.input.resetCrouch();
       engine?.input.setVirtualJoystick(0, 0);
-      setKnobOffset({ x: 0, y: 0 });
-      setDynamicRingOffset({ x: 0, y: 0 });
+      setKnobOffset((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
+      setDynamicRingOffset((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
     }
-  }, [vehicleTelemetry, engine]);
+  }, [isInVehicle, engine]);
 
   useEffect(() => {
-    if (activeModal !== 'none') {
+    if (isModalOpen) {
       joyPointerId.current = null;
       lookPointerId.current = null;
-      setKnobOffset({ x: 0, y: 0 });
-      setDynamicRingOffset({ x: 0, y: 0 });
+      setKnobOffset((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
+      setDynamicRingOffset((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
       engine?.input.setVirtualJoystick(0, 0);
     }
-  }, [activeModal, engine]);
+  }, [isModalOpen, engine]);
 
-  if (vehicleTelemetry !== null || activeModal !== 'none') {
+  if (isInVehicle || isModalOpen) {
     return null;
   }
 

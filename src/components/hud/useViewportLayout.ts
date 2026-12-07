@@ -40,7 +40,19 @@ export function useViewportLayout(): ViewportLayoutState {
   const [layout, setLayout] = useState<ViewportLayoutState>(readViewport);
 
   useEffect(() => {
-    const update = () => setLayout(readViewport());
+    const update = () => {
+      const next = readViewport();
+      setLayout((prev) =>
+        prev.width === next.width &&
+        prev.height === next.height &&
+        prev.isLandscape === next.isLandscape &&
+        prev.isCompactHeight === next.isCompactHeight &&
+        prev.isSmallScreen === next.isSmallScreen &&
+        prev.isTouchDevice === next.isTouchDevice
+          ? prev
+          : next
+      );
+    };
     window.addEventListener('resize', update);
     window.addEventListener('orientationchange', update);
     return () => {

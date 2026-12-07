@@ -115,7 +115,7 @@ export function WhatsAppModal({ engine }: WhatsAppModalProps) {
   const currentClockStr = formatGameClockAr(gameTimeMinutes);
 
   useEffect(() => {
-    if (selectedContactId === 'jobs_group') {
+    if (selectedContactId === 'jobs_group' && unreadPhoneCount > 0) {
       markPhoneMessagesRead();
     }
   }, [selectedContactId, unreadPhoneCount, markPhoneMessagesRead]);

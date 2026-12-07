@@ -126,6 +126,10 @@ function PreviewScene({
   const animatorRef = useRef<AnimationStateMachine>(new AnimationStateMachine());
   const assetsRef = useRef<AssetManager | null>(null);
   const elapsedRef = useRef(0);
+  const onModelStatusChangeRef = useRef(onModelStatusChange);
+  const onStatsRef = useRef(onStats);
+  onModelStatusChangeRef.current = onModelStatusChange;
+  onStatsRef.current = onStats;
 
   // Sync imperative bridge for portrait capture & camera preset requests
   useEffect(() => {
@@ -162,7 +166,7 @@ function PreviewScene({
     const mount = rigMountRef.current;
     if (!mount) return;
 
-    onModelStatusChange?.(true, null);
+    onModelStatusChangeRef.current?.(true, null);
     const builder = new CharacterBuilder(assets);
     const charConfig = SaveSystem.polyToCharacterConfig(polyConfig);
     const rig = builder.buildSync(charConfig, polyConfig);
@@ -174,10 +178,10 @@ function PreviewScene({
     rigRef.current = rig;
     mount.add(rig.root);
 
-    if (onStats && rig.getGeometryStats) {
-      onStats(rig.getGeometryStats());
+    if (onStatsRef.current && rig.getGeometryStats) {
+      onStatsRef.current(rig.getGeometryStats());
     }
-    onModelStatusChange?.(false, null);
+    onModelStatusChangeRef.current?.(false, null);
 
     return () => {
       mount.remove(rig.root);
@@ -197,10 +201,10 @@ function PreviewScene({
     rig.applyCustomization(polyConfig);
     rig.setSkeletonHelperVisible?.(showSkeleton);
     rig.setWireframe?.(wireframe);
-    if (onStats && rig.getGeometryStats) {
-      onStats(rig.getGeometryStats());
+    if (onStatsRef.current && rig.getGeometryStats) {
+      onStatsRef.current(rig.getGeometryStats());
     }
-  }, [polyConfig, showSkeleton, wireframe, onStats, rigRef]);
+  }, [polyConfig, showSkeleton, wireframe]);
 
   useEffect(() => {
     const rig = rigRef.current;
