@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PhysicsSystem } from '../physics/PhysicsSystem';
 import { InteractionSystem } from './InteractionSystem';
 import { CharacterRig } from '../character/CharacterBuilder';
@@ -96,25 +97,124 @@ function createMudPlasterTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+const HOUSE_MAT_POOL = new Map<string, THREE.MeshStandardMaterial>();
+function getHouseStdMat(
+  color: string,
+  roughness = 0.6,
+  metalness = 0
+): THREE.MeshStandardMaterial {
+  const key = `${color}_${roughness.toFixed(2)}_${metalness.toFixed(2)}`;
+  let mat = HOUSE_MAT_POOL.get(key);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    mat.userData.__sharedCached = true;
+    HOUSE_MAT_POOL.set(key, mat);
+  }
+  return mat;
+}
+
+const SHARED_MILK_BODY_GEO = new THREE.CylinderGeometry(0.05, 0.055, 0.17, 10);
+const SHARED_MILK_NECK_GEO = new THREE.CylinderGeometry(0.024, 0.046, 0.05, 10);
+const SHARED_MILK_CAP_GEO = new THREE.CylinderGeometry(0.026, 0.026, 0.024, 10);
+const SHARED_MILK_LABEL_GEO = new THREE.CylinderGeometry(0.053, 0.054, 0.07, 10);
+
+const SHARED_BREAD_DISH_GEO = new THREE.CylinderGeometry(0.11, 0.085, 0.02, 12);
+const SHARED_BREAD_LOAF_GEO = new THREE.CylinderGeometry(0.075, 0.08, 0.025, 10);
+const SHARED_DATE_GEO = new THREE.CapsuleGeometry(0.012, 0.02, 4, 6);
+
+const SHARED_CUP_GLASS_GEO = new THREE.CylinderGeometry(0.038, 0.03, 0.095, 10);
+const SHARED_CUP_LIQUID_GEO = new THREE.CylinderGeometry(0.034, 0.028, 0.07, 10);
+
+const SHARED_BROOM_HANDLE_GEO = new THREE.CylinderGeometry(0.015, 0.015, 1.1, 8);
+const SHARED_BROOM_BIND_GEO = new THREE.CylinderGeometry(0.024, 0.024, 0.06, 8);
+const SHARED_BROOM_BRISTLE_GEO = new THREE.ConeGeometry(0.12, 0.32, 8);
+
+const SHARED_HAND_ITEM_BOX_GEO = new THREE.BoxGeometry(0.16, 0.22, 0.12);
+const SHARED_HAND_ITEM_LBL_GEO = new THREE.BoxGeometry(0.165, 0.1, 0.06);
+const SHARED_HAND_CRATE_GEO = new THREE.BoxGeometry(0.38, 0.24, 0.3);
+const SHARED_HAND_PRODUCE_GEO = new THREE.SphereGeometry(0.09, 6, 6);
+const SHARED_HAND_TRASH_SACK_GEO = new THREE.SphereGeometry(0.14, 8, 7);
+const SHARED_HAND_TRASH_NECK_GEO = new THREE.CylinderGeometry(0.035, 0.06, 0.08, 7);
+
+for (const g of [
+  SHARED_MILK_BODY_GEO,
+  SHARED_MILK_NECK_GEO,
+  SHARED_MILK_CAP_GEO,
+  SHARED_MILK_LABEL_GEO,
+  SHARED_BREAD_DISH_GEO,
+  SHARED_BREAD_LOAF_GEO,
+  SHARED_DATE_GEO,
+  SHARED_CUP_GLASS_GEO,
+  SHARED_CUP_LIQUID_GEO,
+  SHARED_BROOM_HANDLE_GEO,
+  SHARED_BROOM_BIND_GEO,
+  SHARED_BROOM_BRISTLE_GEO,
+  SHARED_HAND_ITEM_BOX_GEO,
+  SHARED_HAND_ITEM_LBL_GEO,
+  SHARED_HAND_CRATE_GEO,
+  SHARED_HAND_PRODUCE_GEO,
+  SHARED_HAND_TRASH_SACK_GEO,
+  SHARED_HAND_TRASH_NECK_GEO,
+]) {
+  g.userData.__sharedCached = true;
+}
+
+const SHARED_CUP_GLASS_MAT = new THREE.MeshStandardMaterial({
+  color: '#e2e8f0',
+  roughness: 0.18,
+  metalness: 0.15,
+  transparent: true,
+  opacity: 0.78,
+});
+SHARED_CUP_GLASS_MAT.userData.__sharedCached = true;
+
+function mergeHouseGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const normalized = geos.map((g) => {
+    const clean = g.index ? g.toNonIndexed() : g.clone();
+    if (!clean.attributes.normal) clean.computeVertexNormals();
+    if (!clean.attributes.uv) {
+      const c = clean.attributes.position.count;
+      clean.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(c * 2), 2));
+    }
+    for (const k of Object.keys(clean.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') {
+        clean.deleteAttribute(k);
+      }
+    }
+    return clean;
+  });
+  const merged = BufferGeometryUtils.mergeGeometries(normalized, false);
+  normalized.forEach((g) => g.dispose());
+  geos.forEach((g) => g.dispose());
+  if (!merged) return new THREE.BoxGeometry(0.1, 0.1, 0.1);
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function freezeHouseStatic(obj: THREE.Object3D): void {
+  obj.matrixAutoUpdate = false;
+  obj.updateMatrix();
+}
+
 function createMilkBottleMesh(): THREE.Group {
   const g = new THREE.Group();
-  const bottleMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35 });
-  const capMat = new THREE.MeshStandardMaterial({ color: '#2563eb', roughness: 0.45 });
-  const labelMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.5 });
+  const bottleMat = getHouseStdMat('#f8fafc', 0.35);
+  const capMat = getHouseStdMat('#2563eb', 0.45);
+  const labelMat = getHouseStdMat('#38bdf8', 0.5);
 
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.17, 10), bottleMat);
+  const body = new THREE.Mesh(SHARED_MILK_BODY_GEO, bottleMat);
   body.position.y = 0.085;
   g.add(body);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.046, 0.05, 10), bottleMat);
+  const neck = new THREE.Mesh(SHARED_MILK_NECK_GEO, bottleMat);
   neck.position.y = 0.19;
   g.add(neck);
 
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.024, 10), capMat);
+  const cap = new THREE.Mesh(SHARED_MILK_CAP_GEO, capMat);
   cap.position.y = 0.222;
   g.add(cap);
 
-  const label = new THREE.Mesh(new THREE.CylinderGeometry(0.053, 0.054, 0.07, 10), labelMat);
+  const label = new THREE.Mesh(SHARED_MILK_LABEL_GEO, labelMat);
   label.position.y = 0.095;
   g.add(label);
   return g;
@@ -122,20 +222,20 @@ function createMilkBottleMesh(): THREE.Group {
 
 function createBreakfastMesh(): THREE.Group {
   const g = new THREE.Group();
-  const dishMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.4, metalness: 0.3 });
-  const breadMat = new THREE.MeshStandardMaterial({ color: '#d4a36a', roughness: 0.85 });
-  const dateMat = new THREE.MeshStandardMaterial({ color: '#5c3118', roughness: 0.65 });
+  const dishMat = getHouseStdMat('#cbd5e1', 0.4, 0.3);
+  const breadMat = getHouseStdMat('#d4a36a', 0.85);
+  const dateMat = getHouseStdMat('#5c3118', 0.65);
 
-  const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.085, 0.02, 12), dishMat);
+  const dish = new THREE.Mesh(SHARED_BREAD_DISH_GEO, dishMat);
   dish.position.y = 0.01;
   g.add(dish);
 
-  const bread = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.08, 0.025, 10), breadMat);
+  const bread = new THREE.Mesh(SHARED_BREAD_LOAF_GEO, breadMat);
   bread.position.set(-0.01, 0.032, 0);
   g.add(bread);
 
   for (let i = 0; i < 3; i++) {
-    const d = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.02, 4, 6), dateMat);
+    const d = new THREE.Mesh(SHARED_DATE_GEO, dateMat);
     d.rotation.z = Math.PI * 0.45;
     d.position.set(0.038, 0.035, -0.03 + i * 0.03);
     g.add(d);
@@ -145,20 +245,13 @@ function createBreakfastMesh(): THREE.Group {
 
 function createTeaCupMesh(): THREE.Group {
   const g = new THREE.Group();
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: '#e2e8f0',
-    roughness: 0.18,
-    metalness: 0.15,
-    transparent: true,
-    opacity: 0.78,
-  });
-  const teaMat = new THREE.MeshStandardMaterial({ color: '#b67845', roughness: 0.25 });
+  const teaMat = getHouseStdMat('#b67845', 0.25);
 
-  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.03, 0.095, 10), glassMat);
+  const cup = new THREE.Mesh(SHARED_CUP_GLASS_GEO, SHARED_CUP_GLASS_MAT);
   cup.position.y = 0.048;
   g.add(cup);
 
-  const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.028, 0.07, 10), teaMat);
+  const liquid = new THREE.Mesh(SHARED_CUP_LIQUID_GEO, teaMat);
   liquid.position.y = 0.042;
   g.add(liquid);
   return g;
@@ -166,22 +259,22 @@ function createTeaCupMesh(): THREE.Group {
 
 function createHandBroomMesh(): THREE.Group {
   const g = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({ color: '#8b5a2b', roughness: 0.8 });
-  const strawMat = new THREE.MeshStandardMaterial({ color: '#d4b483', roughness: 0.95 });
-  const bindingMat = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.6 });
+  const woodMat = getHouseStdMat('#8b5a2b', 0.8);
+  const strawMat = getHouseStdMat('#d4b483', 0.95);
+  const bindingMat = getHouseStdMat('#b91c1c', 0.6);
 
   // Handle
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.1, 8), woodMat);
+  const handle = new THREE.Mesh(SHARED_BROOM_HANDLE_GEO, woodMat);
   handle.position.y = 0.35;
   g.add(handle);
 
   // Binding
-  const binding = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.06, 8), bindingMat);
+  const binding = new THREE.Mesh(SHARED_BROOM_BIND_GEO, bindingMat);
   binding.position.y = -0.15;
   g.add(binding);
 
   // Straw bristles (flat fan)
-  const bristles = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.32, 8), strawMat);
+  const bristles = new THREE.Mesh(SHARED_BROOM_BRISTLE_GEO, strawMat);
   bristles.position.y = -0.32;
   bristles.scale.set(1.4, 1.0, 0.4);
   g.add(bristles);
@@ -191,14 +284,14 @@ function createHandBroomMesh(): THREE.Group {
 
 function createHandShopItemMesh(): THREE.Group {
   const g = new THREE.Group();
-  const boxMat = new THREE.MeshStandardMaterial({ color: '#e0a96d', roughness: 0.7 });
-  const labelMat = new THREE.MeshStandardMaterial({ color: '#2563eb', roughness: 0.5 });
+  const boxMat = getHouseStdMat('#e0a96d', 0.7);
+  const labelMat = getHouseStdMat('#2563eb', 0.5);
 
-  const box = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.12), boxMat);
+  const box = new THREE.Mesh(SHARED_HAND_ITEM_BOX_GEO, boxMat);
   box.position.y = 0.08;
   g.add(box);
 
-  const label = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.1, 0.06), labelMat);
+  const label = new THREE.Mesh(SHARED_HAND_ITEM_LBL_GEO, labelMat);
   label.position.y = 0.08;
   g.add(label);
 
@@ -207,13 +300,13 @@ function createHandShopItemMesh(): THREE.Group {
 
 function createHandShopCrateMesh(): THREE.Group {
   const g = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({ color: '#7c4a1e', roughness: 0.85 });
-  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.3), woodMat);
+  const woodMat = getHouseStdMat('#7c4a1e', 0.85);
+  const crate = new THREE.Mesh(SHARED_HAND_CRATE_GEO, woodMat);
   crate.position.set(0, 0.1, 0.12);
   g.add(crate);
 
-  const produceMat = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.7 });
-  const produce = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), produceMat);
+  const produceMat = getHouseStdMat('#16a34a', 0.7);
+  const produce = new THREE.Mesh(SHARED_HAND_PRODUCE_GEO, produceMat);
   produce.position.set(0, 0.22, 0.12);
   g.add(produce);
 
@@ -222,15 +315,15 @@ function createHandShopCrateMesh(): THREE.Group {
 
 function createHandTrashBagMesh(): THREE.Group {
   const g = new THREE.Group();
-  const bagMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.72 });
-  const knotMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.65 });
+  const bagMat = getHouseStdMat('#1e293b', 0.72);
+  const knotMat = getHouseStdMat('#334155', 0.65);
 
-  const sack = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 7), bagMat);
+  const sack = new THREE.Mesh(SHARED_HAND_TRASH_SACK_GEO, bagMat);
   sack.scale.set(1.0, 1.25, 0.92);
   sack.position.y = -0.14;
   g.add(sack);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.06, 0.08, 7), knotMat);
+  const neck = new THREE.Mesh(SHARED_HAND_TRASH_NECK_GEO, knotMat);
   neck.position.y = 0.03;
   g.add(neck);
   return g;
@@ -238,6 +331,8 @@ function createHandTrashBagMesh(): THREE.Group {
 
 export class SudaneseHouseBuilder {
   public readonly group = new THREE.Group();
+  private interiorGroup = new THREE.Group();
+  private interiorVisible = true;
 
   private doorPivot = new THREE.Group();
   private doorOpen = false;
@@ -281,6 +376,8 @@ export class SudaneseHouseBuilder {
     private isLowPower: boolean
   ) {
     this.group.name = 'OldSudaneseHomeRoot';
+    this.interiorGroup.name = 'OldSudaneseHomeInterior';
+    this.group.add(this.interiorGroup);
   }
 
   public build(): void {
@@ -300,6 +397,7 @@ export class SudaneseHouseBuilder {
     const floor = new THREE.Mesh(new THREE.BoxGeometry(width, 0.04, depth), floorMat);
     floor.position.set(centerX, 0.01, centerZ);
     floor.receiveShadow = true;
+    freezeHouseStatic(floor);
     this.group.add(floor);
     this.physics.addFloorSlab({
       id: 'house_floor_slab',
@@ -314,6 +412,7 @@ export class SudaneseHouseBuilder {
     const yardPad = new THREE.Mesh(new THREE.BoxGeometry(width + 2.0, 0.008, 4.4), floorMat);
     yardPad.position.set(centerX, 0.006, minZ - 2.2);
     yardPad.receiveShadow = true;
+    freezeHouseStatic(yardPad);
     this.group.add(yardPad);
 
     const pathMat = new THREE.MeshStandardMaterial({
@@ -326,12 +425,14 @@ export class SudaneseHouseBuilder {
     const frontPath = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.008, 1.48), pathMat);
     frontPath.position.set(centerX, 0.005, 64.86);
     frontPath.receiveShadow = true;
+    freezeHouseStatic(frontPath);
     this.group.add(frontPath);
 
     // Roof with skylight/rafters opening feel & weathered tin edge (+ camera-blocking collider)
     const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.5, 0.16, depth + 0.5), roofMat);
     roof.position.set(centerX, wallH + 0.07, centerZ);
     roof.castShadow = true;
+    freezeHouseStatic(roof);
     this.group.add(roof);
     this.physics.addStaticBox(
       {
@@ -347,7 +448,8 @@ export class SudaneseHouseBuilder {
       false
     );
 
-    // 2. Walls with real doorway & window openings + Physics colliders
+    // 2. Walls with real doorway & window openings + Physics colliders (batched into 1 mesh)
+    const wallGeos: THREE.BufferGeometry[] = [];
     const addWall = (
       id: string,
       wx: number,
@@ -359,11 +461,9 @@ export class SudaneseHouseBuilder {
       addPlayerCollider = true,
       addCameraCollider = true
     ) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), wallMat);
-      m.position.set(wx, wy, wz);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      this.group.add(m);
+      const box = new THREE.BoxGeometry(sx, sy, sz);
+      box.translate(wx, wy, wz);
+      wallGeos.push(box);
       if (addPlayerCollider || addCameraCollider) {
         this.physics.addStaticBox(
           {
@@ -396,26 +496,35 @@ export class SudaneseHouseBuilder {
     // Lintel above front door (y = 2.25 .. 3.2) blocks camera rays without blocking player walk
     addWall('house_wall_door_lintel', -16.0, 2.725, minZ, 1.48, 0.95, 0.24, false, true);
 
-    // Window wooden shutter frames on Front North wall for daylight visibility
+    // Window wooden shutter frames on Front North wall for daylight visibility (merged)
+    const frameGeos: THREE.BufferGeometry[] = [];
+    const paneGeos: THREE.BufferGeometry[] = [];
+    const paneMat = new THREE.MeshStandardMaterial({
+      color: '#fef3c7',
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.28,
+      roughness: 0.3,
+    });
     for (const winX of [-19.0, -13.0]) {
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.9, 0.28), trimWoodMat);
-      frame.position.set(winX, 1.65, minZ);
-      this.group.add(frame);
-      const pane = new THREE.Mesh(
-        new THREE.BoxGeometry(0.95, 0.72, 0.3),
-        new THREE.MeshStandardMaterial({
-          color: '#fef3c7',
-          emissive: '#f59e0b',
-          emissiveIntensity: 0.28,
-          roughness: 0.3,
-        })
-      );
-      pane.position.set(winX, 1.65, minZ);
-      this.group.add(pane);
+      const f = new THREE.BoxGeometry(1.15, 0.9, 0.28);
+      f.translate(winX, 1.65, minZ);
+      frameGeos.push(f);
+      const p = new THREE.BoxGeometry(0.95, 0.72, 0.3);
+      p.translate(winX, 1.65, minZ);
+      paneGeos.push(p);
     }
+    const mergedPanes = new THREE.Mesh(mergeHouseGeos(paneGeos), paneMat);
+    freezeHouseStatic(mergedPanes);
+    this.group.add(mergedPanes);
 
     // Interior Bedroom Divider Wall at x = -15.8 (z = 75.8..80.38 -> meets back wall inner face cleanly)
     addWall('house_wall_divider', -15.8, wallH * 0.5, 78.09, 0.2, wallH, 4.58);
+
+    const mergedWalls = new THREE.Mesh(mergeHouseGeos(wallGeos), wallMat);
+    mergedWalls.castShadow = true;
+    mergedWalls.receiveShadow = true;
+    freezeHouseStatic(mergedWalls);
+    this.group.add(mergedWalls);
 
     // 3. Articulated Wooden Front Door at x = -16.0, z = 70.0 (swings cleanly outward to prevent blocking)
     this.doorPivot.position.set(-16.72, 0.03, minZ);
@@ -440,10 +549,13 @@ export class SudaneseHouseBuilder {
       radius: 2.3,
     });
 
-    // House signage beside front door
-    const houseSign = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.32, 0.06), trimWoodMat);
-    houseSign.position.set(-14.6, 1.85, minZ - 0.15);
-    this.group.add(houseSign);
+    // House signage beside front door merged with window frames
+    const signGeo = new THREE.BoxGeometry(0.9, 0.32, 0.06);
+    signGeo.translate(-14.6, 1.85, minZ - 0.15);
+    frameGeos.push(signGeo);
+    const mergedTrimFrames = new THREE.Mesh(mergeHouseGeos(frameGeos), trimWoodMat);
+    freezeHouseStatic(mergedTrimFrames);
+    this.group.add(mergedTrimFrames);
 
     // Warm interior ceiling lamp so house interior is never dark even at night
     this.interiorBulbMat = new THREE.MeshStandardMaterial({
@@ -454,15 +566,17 @@ export class SudaneseHouseBuilder {
     });
     const lampCord = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.45, 6), metalMat);
     lampCord.position.set(-14.0, 2.95, 76.2);
-    this.group.add(lampCord);
+    freezeHouseStatic(lampCord);
+    this.interiorGroup.add(lampCord);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), this.interiorBulbMat);
     bulb.position.set(-14.0, 2.7, 76.2);
-    this.group.add(bulb);
+    freezeHouseStatic(bulb);
+    this.interiorGroup.add(bulb);
 
     if (!this.isLowPower) {
       this.interiorLampLight = new THREE.PointLight(0xffdca8, 1.8, 13.5, 1.4);
       this.interiorLampLight.position.set(-14.0, 2.55, 76.2);
-      this.group.add(this.interiorLampLight);
+      this.interiorGroup.add(this.interiorLampLight);
     }
 
     // 4. BEDROOM: Old Sudanese Bed (عنقريب) + Simple Ceiling Fan
@@ -520,7 +634,7 @@ export class SudaneseHouseBuilder {
     pillow.position.set(0, 0.6, -0.68);
     bedGroup.add(pillow);
 
-    this.group.add(bedGroup);
+    this.interiorGroup.add(bedGroup);
     this.physics.addStaticBox({
       id: 'house_bed_col',
       minX: bx - 0.56,
@@ -543,7 +657,8 @@ export class SudaneseHouseBuilder {
     // Bedside wooden stool
     const stool = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.44, 0.45), woodMat);
     stool.position.set(-20.4, 0.25, 78.2);
-    this.group.add(stool);
+    freezeHouseStatic(stool);
+    this.interiorGroup.add(stool);
     this.physics.addStaticBox({
       id: 'house_stool_col',
       minX: -20.65,
@@ -567,17 +682,18 @@ export class SudaneseHouseBuilder {
 
     this.fanBlades.position.y = -0.09;
     const bladeMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.45, metalness: 0.35 });
+    const bladeGeo = new THREE.BoxGeometry(0.56, 0.015, 0.11);
     for (let i = 0; i < 3; i++) {
       const bHolder = new THREE.Group();
       bHolder.rotation.y = (i * Math.PI * 2) / 3;
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.015, 0.11), bladeMat);
+      const blade = new THREE.Mesh(bladeGeo, bladeMat);
       blade.position.x = 0.34;
       blade.rotation.x = 0.14;
       bHolder.add(blade);
       this.fanBlades.add(bHolder);
     }
     fanRoot.add(this.fanBlades);
-    this.group.add(fanRoot);
+    this.interiorGroup.add(fanRoot);
   }
 
   private buildPrayerCorner(
@@ -632,7 +748,7 @@ export class SudaneseHouseBuilder {
     this.wuduWaterStream.visible = false;
     wuduGroup.add(this.wuduWaterStream);
 
-    this.group.add(wuduGroup);
+    this.interiorGroup.add(wuduGroup);
     this.physics.addStaticBox({
       id: 'house_wudu_col',
       minX: wx - 0.35,
@@ -669,12 +785,14 @@ export class SudaneseHouseBuilder {
     prayerMat.position.set(px, 0.038, pz);
     prayerMat.rotation.y = HOUSE_WORLD_BOUNDS.prayerPose.yaw;
     prayerMat.receiveShadow = true;
-    this.group.add(prayerMat);
+    freezeHouseStatic(prayerMat);
+    this.interiorGroup.add(prayerMat);
 
     // Small lantern stand near prayer mat
     const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.24, 8), metalMat);
     lantern.position.set(px + 0.72, 0.15, pz - 0.55);
-    this.group.add(lantern);
+    freezeHouseStatic(lantern);
+    this.interiorGroup.add(lantern);
 
     this.interactions.register({
       id: 'house_prayer_mat',
@@ -749,7 +867,7 @@ export class SudaneseHouseBuilder {
     this.fridgeDoorPivot.add(doorHandle);
     fridgeGroup.add(this.fridgeDoorPivot);
 
-    this.group.add(fridgeGroup);
+    this.interiorGroup.add(fridgeGroup);
     this.physics.addStaticBox({
       id: 'house_fridge_col',
       minX: fx - 0.46,
@@ -863,7 +981,7 @@ export class SudaneseHouseBuilder {
     spareCup.position.set(0.75, 0.92, -0.1);
     counterGroup.add(spareCup);
 
-    this.group.add(counterGroup);
+    this.interiorGroup.add(counterGroup);
     this.physics.addStaticBox({
       id: 'house_counter_col',
       minX: cx - 1.1,
@@ -1123,21 +1241,60 @@ export class SudaneseHouseBuilder {
     if (this.handTrashBagMesh) this.handTrashBagMesh.visible = held === 'trash_bag';
   }
 
-  public update(delta: number, elapsed: number, isNight: boolean, heatDurationSec: number): void {
+  public update(
+    delta: number,
+    elapsed: number,
+    isNight: boolean,
+    heatDurationSec: number,
+    trackingPos?: THREE.Vector3
+  ): void {
     const dt = Math.min(delta, 0.05);
+
+    // Distance hysteresis culling for house interior (hidden behind mud walls when >46m away)
+    if (trackingPos) {
+      const dx = trackingPos.x - HOUSE_WORLD_BOUNDS.centerX;
+      const dz = trackingPos.z - HOUSE_WORLD_BOUNDS.centerZ;
+      const distSq = dx * dx + dz * dz;
+      if (this.interiorVisible && distSq > 46 * 46) {
+        this.interiorVisible = false;
+        this.interiorGroup.visible = false;
+      } else if (!this.interiorVisible && distSq < 41 * 41) {
+        this.interiorVisible = true;
+        this.interiorGroup.visible = true;
+      }
+    } else if (!this.interiorVisible) {
+      this.interiorVisible = true;
+      this.interiorGroup.visible = true;
+    }
+
+    // Front door smooth swing outward (+PI*0.56 opens cleanly clear of frame)
+    const targetDoorAngle = this.doorOpen ? Math.PI * 0.56 : 0;
+    if (Math.abs(targetDoorAngle - this.doorAngle) > 0.0005) {
+      this.doorAngle = THREE.MathUtils.damp(this.doorAngle, targetDoorAngle, 8.5, dt);
+      this.doorPivot.rotation.y = this.doorAngle;
+    }
+
+    // Pot milk heating progression always ticks even when stepped outdoors
+    if (this.teaStage === 'heating_milk') {
+      this.heatingTimer += dt;
+      if (this.heatingTimer >= heatDurationSec) {
+        this.teaStage = 'milk_ready';
+        this.potLiquidMat.color.set('#fffbeb');
+        this.syncStovePrompt('none');
+      }
+    }
+
+    if (!this.interiorVisible) return;
 
     // Ceiling fan steady gentle spin
     this.fanBlades.rotation.y += dt * 4.8;
 
-    // Front door smooth swing outward (+PI*0.56 opens cleanly clear of frame)
-    const targetDoorAngle = this.doorOpen ? Math.PI * 0.56 : 0;
-    this.doorAngle = THREE.MathUtils.damp(this.doorAngle, targetDoorAngle, 8.5, dt);
-    this.doorPivot.rotation.y = this.doorAngle;
-
     // Fridge door smooth swing OUTWARD (-Z toward kitchen floor) + interior light
     const targetFridgeAngle = this.fridgeOpen ? -Math.PI * 0.62 : 0;
-    this.fridgeAngle = THREE.MathUtils.damp(this.fridgeAngle, targetFridgeAngle, 8.5, dt);
-    this.fridgeDoorPivot.rotation.y = this.fridgeAngle;
+    if (Math.abs(targetFridgeAngle - this.fridgeAngle) > 0.0005) {
+      this.fridgeAngle = THREE.MathUtils.damp(this.fridgeAngle, targetFridgeAngle, 8.5, dt);
+      this.fridgeDoorPivot.rotation.y = this.fridgeAngle;
+    }
     this.fridgeInteriorLightMat.emissiveIntensity = this.fridgeOpen ? 1.1 : 0.08;
 
     // Interior bulb intensity adapts smoothly at night vs day
@@ -1149,16 +1306,6 @@ export class SudaneseHouseBuilder {
     // Wudu flowing water shimmer
     if (this.wuduWaterStream?.visible) {
       this.wuduWaterStream.scale.set(1, 0.9 + Math.sin(elapsed * 24) * 0.12, 1);
-    }
-
-    // Pot milk heating progression & steam animation
-    if (this.teaStage === 'heating_milk') {
-      this.heatingTimer += dt;
-      if (this.heatingTimer >= heatDurationSec) {
-        this.teaStage = 'milk_ready';
-        this.potLiquidMat.color.set('#fffbeb');
-        this.syncStovePrompt('none');
-      }
     }
 
     const showSteam = this.teaStage === 'heating_milk' || this.teaStage === 'milk_ready';

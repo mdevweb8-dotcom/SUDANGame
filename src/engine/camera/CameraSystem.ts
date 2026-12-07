@@ -7,6 +7,9 @@ const _pivot = new THREE.Vector3();
 const _desiredCamPos = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
 const _eyeWorld = new THREE.Vector3();
+const _camOriginScratch = { x: 0, y: 0, z: 0 };
+const _camDirScratch = { x: 0, y: 0, z: 0 };
+const _camCheckScratch = { x: 0, y: 0, z: 0 };
 
 export class CameraSystem {
   public readonly camera: THREE.PerspectiveCamera;
@@ -216,9 +219,15 @@ export class CameraSystem {
     const desiredOrbitLen = Math.max(0.5, _rayDir.length());
     _rayDir.divideScalar(desiredOrbitLen);
 
+    _camOriginScratch.x = _pivot.x;
+    _camOriginScratch.y = _pivot.y;
+    _camOriginScratch.z = _pivot.z;
+    _camDirScratch.x = _rayDir.x;
+    _camDirScratch.y = _rayDir.y;
+    _camDirScratch.z = _rayDir.z;
     const safeMaxDist = physics.raycastCameraObstacles(
-      { x: _pivot.x, y: _pivot.y, z: _pivot.z },
-      { x: _rayDir.x, y: _rayDir.y, z: _rayDir.z },
+      _camOriginScratch,
+      _camDirScratch,
       desiredOrbitLen
     );
 
@@ -303,13 +312,14 @@ export class CameraSystem {
 
     // Final AABB & floor safety push-out when in 3P / blended view
     if (this.blendFp < 0.85) {
-      const camCheck = { x: _desiredCamPos.x, y: _desiredCamPos.y, z: _desiredCamPos.z };
-      physics.resolveCameraPosition(
-        { x: _pivot.x, y: _pivot.y, z: _pivot.z },
-        camCheck,
-        0.22
-      );
-      _desiredCamPos.set(camCheck.x, camCheck.y, camCheck.z);
+      _camCheckScratch.x = _desiredCamPos.x;
+      _camCheckScratch.y = _desiredCamPos.y;
+      _camCheckScratch.z = _desiredCamPos.z;
+      _camOriginScratch.x = _pivot.x;
+      _camOriginScratch.y = _pivot.y;
+      _camOriginScratch.z = _pivot.z;
+      physics.resolveCameraPosition(_camOriginScratch, _camCheckScratch, 0.22);
+      _desiredCamPos.set(_camCheckScratch.x, _camCheckScratch.y, _camCheckScratch.z);
     }
 
     this.camera.position.copy(_desiredCamPos);
@@ -369,9 +379,15 @@ export class CameraSystem {
     const desiredLen = Math.max(1.2, _rayDir.length());
     _rayDir.divideScalar(desiredLen);
 
+    _camOriginScratch.x = _pivot.x;
+    _camOriginScratch.y = _pivot.y;
+    _camOriginScratch.z = _pivot.z;
+    _camDirScratch.x = _rayDir.x;
+    _camDirScratch.y = _rayDir.y;
+    _camDirScratch.z = _rayDir.z;
     const safeMaxDist = physics.raycastCameraObstacles(
-      { x: _pivot.x, y: _pivot.y, z: _pivot.z },
-      { x: _rayDir.x, y: _rayDir.y, z: _rayDir.z },
+      _camOriginScratch,
+      _camDirScratch,
       desiredLen
     );
     const clampedDist = Math.max(1.8, safeMaxDist - 0.3);
@@ -397,13 +413,11 @@ export class CameraSystem {
     );
 
     if (this.blendFp < 0.5) {
-      const camCheck = { x: _desiredCamPos.x, y: _desiredCamPos.y, z: _desiredCamPos.z };
-      physics.resolveCameraPosition(
-        { x: _pivot.x, y: _pivot.y, z: _pivot.z },
-        camCheck,
-        0.24
-      );
-      _desiredCamPos.set(camCheck.x, camCheck.y, camCheck.z);
+      _camCheckScratch.x = _desiredCamPos.x;
+      _camCheckScratch.y = _desiredCamPos.y;
+      _camCheckScratch.z = _desiredCamPos.z;
+      physics.resolveCameraPosition(_camOriginScratch, _camCheckScratch, 0.24);
+      _desiredCamPos.set(_camCheckScratch.x, _camCheckScratch.y, _camCheckScratch.z);
     }
 
     this.camera.position.copy(_desiredCamPos);

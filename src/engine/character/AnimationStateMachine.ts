@@ -29,6 +29,7 @@ export interface AnimationContext {
   lookPitch: number;
   forcedTestClip?: HumanoidClipName | null;
   forcedFaceExpression?: FaceExpressionState | null;
+  skipFacial?: boolean;
 }
 
 /**
@@ -282,6 +283,22 @@ export function updateFacialMicroAnimation(
  * Drives native THREE.AnimationMixer + THREE.AnimationClips across all 13 gameplay states
  * + vehicle seating clips with clean isolated fade weights and stride-locked playback rate.
  */
+const actionEntriesCache = new WeakMap<
+  Partial<Record<HumanoidClipName, THREE.AnimationAction>>,
+  [HumanoidClipName, THREE.AnimationAction | undefined][]
+>();
+
+function getActionEntries(
+  clipActions: Partial<Record<HumanoidClipName, THREE.AnimationAction>>
+): [HumanoidClipName, THREE.AnimationAction | undefined][] {
+  let cached = actionEntriesCache.get(clipActions);
+  if (!cached) {
+    cached = Object.entries(clipActions) as [HumanoidClipName, THREE.AnimationAction | undefined][];
+    actionEntriesCache.set(clipActions, cached);
+  }
+  return cached;
+}
+
 export class AnimationStateMachine {
   private currentState: AnimationStateName = 'Idle';
   private activeClipKind: HumanoidClipName | null = null;
@@ -419,6 +436,7 @@ export class AnimationStateMachine {
 
     if (rig.mixer && !rig.nodes.hasSyntheticRig && rig.clips.length > 0) {
       const targetKind = this.selectTargetClipKind(rig, state, ctx);
+      const entries = getActionEntries(rig.clipActions);
       if (targetKind && rig.clipActions[targetKind]) {
         const nextAction = rig.clipActions[targetKind]!;
         if (this.activeClipKind !== targetKind) {
@@ -430,7 +448,8 @@ export class AnimationStateMachine {
           const fadeDur = isFastTransition ? 0.14 : 0.22;
 
           // Clear stale fades on unrelated actions so no residual limb pose freezes
-          for (const [k, act] of Object.entries(rig.clipActions) as [HumanoidClipName, THREE.AnimationAction | undefined][]) {
+          for (let i = 0; i < entries.length; i++) {
+            const [k, act] = entries[i];
             if (!act || k === targetKind) continue;
             if (act.isRunning() || act.getEffectiveWeight() > 0.001) {
               act.stopFading();
@@ -468,7 +487,8 @@ export class AnimationStateMachine {
 
       // Cleanly stop any faded-out inactive clips so zero residual weight lingers
       if (targetKind) {
-        for (const [k, act] of Object.entries(rig.clipActions) as [HumanoidClipName, THREE.AnimationAction | undefined][]) {
+        for (let i = 0; i < entries.length; i++) {
+          const [k, act] = entries[i];
           if (!act || k === targetKind) continue;
           if (act.isRunning() && act.weight <= 0.0005 && act.getEffectiveWeight() <= 0.0005) {
             act.stop();
@@ -498,12 +518,14 @@ export class AnimationStateMachine {
       overlayOnly: hasActiveBakedClip,
     });
 
-    updateFacialMicroAnimation(
-      rig,
-      this.elapsedClock,
-      state === 'Talking' || ctx.forcedTestClip === 'talk',
-      ctx.forcedFaceExpression
-    );
+    if (!ctx.skipFacial) {
+      updateFacialMicroAnimation(
+        rig,
+        this.elapsedClock,
+        state === 'Talking' || ctx.forcedTestClip === 'talk',
+        ctx.forcedFaceExpression
+      );
+    }
 
     return state;
   }

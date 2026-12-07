@@ -28,6 +28,7 @@ function getPooledStandardMat(
   let mat = PAINT_MAT_POOL.get(key);
   if (!mat) {
     mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    mat.userData.__sharedCached = true;
     PAINT_MAT_POOL.set(key, mat);
   }
   return mat;
@@ -101,6 +102,23 @@ const SHARED_BEACON_BLUE_MAT = new THREE.MeshStandardMaterial({
   emissiveIntensity: 1.5,
 });
 
+for (const m of [
+  SHARED_TIRE_MAT,
+  SHARED_RIM_MAT,
+  SHARED_CHROME_MAT,
+  SHARED_TRIM_MAT,
+  SHARED_SEAT_MAT,
+  SHARED_DASH_MAT,
+  SHARED_GLASS_MAT,
+  SHARED_WOOD_MAT,
+  SHARED_BEAM_MAT,
+  SHARED_TAXI_SIGN_MAT,
+  SHARED_BEACON_RED_MAT,
+  SHARED_BEACON_BLUE_MAT,
+]) {
+  m.userData.__sharedCached = true;
+}
+
 // ==================== SHARED CACHED GEOMETRIES ====================
 const UNIT_BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_CYL_GEO = new THREE.CylinderGeometry(0.5, 0.5, 1, 10);
@@ -113,12 +131,51 @@ const BEAM_CONE_GEO = (() => {
   g.rotateX(Math.PI / 2);
   return g;
 })();
+for (const g of [
+  UNIT_BOX_GEO,
+  UNIT_CYL_GEO,
+  HEADLIGHT_SPHERE_GEO,
+  TAILLIGHT_SPHERE_GEO,
+  STEER_COLUMN_GEO,
+  STEER_RING_GEO,
+  BEAM_CONE_GEO,
+]) {
+  g.userData.__sharedCached = true;
+}
 
 const TIRE_GEO_CACHE = new Map<string, THREE.BufferGeometry>();
 const RIM_GEO_CACHE = new Map<string, THREE.BufferGeometry>();
 const SCULPTED_SHELL_CACHE = new Map<string, THREE.BufferGeometry>();
 
-function mergeGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+type StaticMatSlot =
+  | 'primary'
+  | 'secondary'
+  | 'trim'
+  | 'chrome'
+  | 'seat'
+  | 'dash'
+  | 'glass'
+  | 'wood'
+  | 'taxi'
+  | 'beacon_red'
+  | 'beacon_blue';
+
+interface StaticPartBatch {
+  slot: StaticMatSlot;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  geometry: THREE.BufferGeometry;
+}
+
+const VEHICLE_STATIC_BATCH_CACHE = new Map<string, StaticPartBatch[]>();
+
+const _batchPos = new THREE.Vector3();
+const _batchEuler = new THREE.Euler();
+const _batchQuat = new THREE.Quaternion();
+const _batchScale = new THREE.Vector3();
+const _batchMat4 = new THREE.Matrix4();
+
+function mergeGeos(geos: THREE.BufferGeometry[], disposeInputs = true): THREE.BufferGeometry {
   const normalized = geos.map((g) => {
     const clean = g.index ? g.toNonIndexed() : g.clone();
     if (!clean.attributes.normal) clean.computeVertexNormals();
@@ -135,10 +192,148 @@ function mergeGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
   });
   const merged = BufferGeometryUtils.mergeGeometries(normalized, false);
   normalized.forEach((g) => g.dispose());
-  geos.forEach((g) => g.dispose());
+  if (disposeInputs) {
+    geos.forEach((g) => g.dispose());
+  }
   if (!merged) return UNIT_BOX_GEO;
   merged.computeVertexNormals();
+  merged.computeBoundingSphere();
   return merged;
+}
+
+function resolveMaterialSlot(
+  mat: THREE.Material,
+  primaryMat: THREE.Material,
+  secondaryMat: THREE.Material
+): StaticMatSlot | null {
+  if (mat === primaryMat) return 'primary';
+  if (mat === secondaryMat) return 'secondary';
+  if (mat === SHARED_TRIM_MAT) return 'trim';
+  if (mat === SHARED_CHROME_MAT) return 'chrome';
+  if (mat === SHARED_SEAT_MAT) return 'seat';
+  if (mat === SHARED_DASH_MAT) return 'dash';
+  if (mat === SHARED_GLASS_MAT) return 'glass';
+  if (mat === SHARED_WOOD_MAT) return 'wood';
+  if (mat === SHARED_TAXI_SIGN_MAT) return 'taxi';
+  if (mat === SHARED_BEACON_RED_MAT) return 'beacon_red';
+  if (mat === SHARED_BEACON_BLUE_MAT) return 'beacon_blue';
+  return null;
+}
+
+function getSlotMaterial(
+  slot: StaticMatSlot,
+  primaryMat: THREE.Material,
+  secondaryMat: THREE.Material
+): THREE.Material {
+  switch (slot) {
+    case 'primary':
+      return primaryMat;
+    case 'secondary':
+      return secondaryMat;
+    case 'trim':
+      return SHARED_TRIM_MAT;
+    case 'chrome':
+      return SHARED_CHROME_MAT;
+    case 'seat':
+      return SHARED_SEAT_MAT;
+    case 'dash':
+      return SHARED_DASH_MAT;
+    case 'glass':
+      return SHARED_GLASS_MAT;
+    case 'wood':
+      return SHARED_WOOD_MAT;
+    case 'taxi':
+      return SHARED_TAXI_SIGN_MAT;
+    case 'beacon_red':
+      return SHARED_BEACON_RED_MAT;
+    case 'beacon_blue':
+      return SHARED_BEACON_BLUE_MAT;
+  }
+}
+
+/**
+ * Collapses all static sub-meshes added directly to `bodyTiltGroup` into one merged BufferGeometry
+ * per (materialSlot, castShadow) bucket and caches it by `modelId`.
+ */
+function batchVehicleStaticParts(
+  modelId: string,
+  bodyTiltGroup: THREE.Group,
+  primaryMat: THREE.Material,
+  secondaryMat: THREE.Material
+): void {
+  let cached = VEHICLE_STATIC_BATCH_CACHE.get(modelId);
+  const toRemove: THREE.Object3D[] = [];
+
+  for (let i = 0; i < bodyTiltGroup.children.length; i++) {
+    const child = bodyTiltGroup.children[i] as THREE.Mesh;
+    if (!child.isMesh) continue;
+    const mat = child.material as THREE.Material;
+    const slot = resolveMaterialSlot(mat, primaryMat, secondaryMat);
+    if (slot) {
+      toRemove.push(child);
+    }
+  }
+
+  if (!cached) {
+    const buckets = new Map<
+      string,
+      { slot: StaticMatSlot; castShadow: boolean; receiveShadow: boolean; geos: THREE.BufferGeometry[] }
+    >();
+
+    for (let i = 0; i < toRemove.length; i++) {
+      const m = toRemove[i] as THREE.Mesh;
+      const slot = resolveMaterialSlot(m.material as THREE.Material, primaryMat, secondaryMat)!;
+      const key = `${slot}|${m.castShadow ? 1 : 0}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = {
+          slot,
+          castShadow: m.castShadow,
+          receiveShadow: m.receiveShadow,
+          geos: [],
+        };
+        buckets.set(key, bucket);
+      }
+      _batchPos.copy(m.position);
+      _batchEuler.copy(m.rotation);
+      _batchQuat.setFromEuler(_batchEuler);
+      _batchScale.copy(m.scale);
+      _batchMat4.compose(_batchPos, _batchQuat, _batchScale);
+
+      const cloned = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+      cloned.applyMatrix4(_batchMat4);
+      bucket.geos.push(cloned);
+    }
+
+    cached = [];
+    for (const bucket of buckets.values()) {
+      const merged = mergeGeos(bucket.geos, true);
+      merged.userData.__sharedCached = true;
+      cached.push({
+        slot: bucket.slot,
+        castShadow: bucket.castShadow,
+        receiveShadow: bucket.receiveShadow,
+        geometry: merged,
+      });
+    }
+    VEHICLE_STATIC_BATCH_CACHE.set(modelId, cached);
+  }
+
+  for (let i = 0; i < toRemove.length; i++) {
+    bodyTiltGroup.remove(toRemove[i]);
+  }
+  for (let i = 0; i < cached.length; i++) {
+    const part = cached[i];
+    const mesh = new THREE.Mesh(
+      part.geometry,
+      getSlotMaterial(part.slot, primaryMat, secondaryMat)
+    );
+    mesh.castShadow = part.castShadow;
+    mesh.receiveShadow = part.receiveShadow;
+    mesh.updateMatrix();
+    mesh.matrixAutoUpdate = false;
+    bodyTiltGroup.add(mesh);
+  }
 }
 
 /**
@@ -179,6 +374,7 @@ function buildCenteredExtrudeProfile(
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
 
+  geo.userData.__sharedCached = true;
   SCULPTED_SHELL_CACHE.set(fullKey, geo);
   return geo;
 }
@@ -192,6 +388,7 @@ function getTireGeo(radius: number, width: number): THREE.BufferGeometry {
     const tread = new THREE.CylinderGeometry(radius * 1.015, radius * 1.015, width * 0.62, 16);
     tread.rotateZ(Math.PI * 0.5);
     g = mergeGeos([barrel, tread]);
+    g.userData.__sharedCached = true;
     TIRE_GEO_CACHE.set(key, g);
   }
   return g;
@@ -221,6 +418,7 @@ function getRimGeo(radius: number, width: number): THREE.BufferGeometry {
     }
 
     g = mergeGeos(parts);
+    g.userData.__sharedCached = true;
     RIM_GEO_CACHE.set(key, g);
   }
   return g;
@@ -495,6 +693,8 @@ export class VehicleBuilder {
     headlightGlowMesh.updateMatrix();
     headlightGlowMesh.matrixAutoUpdate = false;
     bodyTiltGroup.add(headlightGlowMesh);
+
+    batchVehicleStaticParts(spec.modelId, bodyTiltGroup, primaryMat, secondaryMat);
 
     return {
       root,

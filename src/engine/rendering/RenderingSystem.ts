@@ -4,6 +4,19 @@ import { detectIsLowEndDevice, GraphicsQuality } from '../../types/player';
 import { PerformanceMetrics } from '../../types/engine';
 import { SkySystem } from './SkySystem';
 
+const NIGHT_BG_COLOR = new THREE.Color(0x050a16);
+const TWILIGHT_BG_COLOR = new THREE.Color(0xdca876);
+const DAY_BG_COLOR = new THREE.Color(0xe5d4b7);
+
+const NIGHT_SUN_COLOR = new THREE.Color(0x88b3f5);
+const TWILIGHT_SUN_COLOR = new THREE.Color(0xffb56b);
+const DAY_SUN_COLOR = new THREE.Color(0xffebc8);
+
+const NIGHT_HEMI_SKY_COLOR = new THREE.Color(0x162642);
+const DAY_HEMI_SKY_COLOR = new THREE.Color(0x9fd0f2);
+const NIGHT_HEMI_GROUND_COLOR = new THREE.Color(0x0b101d);
+const DAY_HEMI_GROUND_COLOR = new THREE.Color(0xb88f62);
+
 export class RenderingSystem {
   public readonly scene: THREE.Scene;
   public readonly renderer: THREE.WebGLRenderer;
@@ -296,46 +309,34 @@ export class RenderingSystem {
     this.lastSunZ = Infinity;
 
     const bg = this.scene.background as THREE.Color;
-    const nightBg = new THREE.Color(0x050a16);
-    const twilightBg = new THREE.Color(0xdca876);
-    const dayBg = new THREE.Color(0xe5d4b7);
-
-    const nightSun = new THREE.Color(0x88b3f5);
-    const twilightSun = new THREE.Color(0xffb56b);
-    const daySun = new THREE.Color(0xffebc8);
-
-    const nightHemiSky = new THREE.Color(0x162642);
-    const dayHemiSky = new THREE.Color(0x9fd0f2);
-    const nightHemiGround = new THREE.Color(0x0b101d);
-    const dayHemiGround = new THREE.Color(0xb88f62);
 
     if (sunElev <= -0.1) {
       // Deep night outdoors with cool dim moonlight
-      bg.copy(nightBg);
-      this.sunLight.color.copy(nightSun);
+      bg.copy(NIGHT_BG_COLOR);
+      this.sunLight.color.copy(NIGHT_SUN_COLOR);
       this.sunLight.intensity = 0.16;
-      this.hemiLight.color.copy(nightHemiSky);
-      this.hemiLight.groundColor.copy(nightHemiGround);
+      this.hemiLight.color.copy(NIGHT_HEMI_SKY_COLOR);
+      this.hemiLight.groundColor.copy(NIGHT_HEMI_GROUND_COLOR);
       this.hemiLight.intensity = 0.13;
       this.rimLight.intensity = isLow ? 0 : 0.05;
     } else if (sunElev < 0.24) {
       // Smooth dawn / dusk transition
       const t = THREE.MathUtils.smoothstep(sunElev, -0.1, 0.24);
-      bg.copy(nightBg).lerp(twilightBg, t);
-      this.sunLight.color.copy(nightSun).lerp(twilightSun, t);
+      bg.copy(NIGHT_BG_COLOR).lerp(TWILIGHT_BG_COLOR, t);
+      this.sunLight.color.copy(NIGHT_SUN_COLOR).lerp(TWILIGHT_SUN_COLOR, t);
       this.sunLight.intensity = THREE.MathUtils.lerp(0.16, 1.55, t);
-      this.hemiLight.color.copy(nightHemiSky).lerp(dayHemiSky, t * 0.8);
-      this.hemiLight.groundColor.copy(nightHemiGround).lerp(dayHemiGround, t * 0.8);
+      this.hemiLight.color.copy(NIGHT_HEMI_SKY_COLOR).lerp(DAY_HEMI_SKY_COLOR, t * 0.8);
+      this.hemiLight.groundColor.copy(NIGHT_HEMI_GROUND_COLOR).lerp(DAY_HEMI_GROUND_COLOR, t * 0.8);
       this.hemiLight.intensity = THREE.MathUtils.lerp(0.13, 0.54, t);
       this.rimLight.intensity = isLow ? 0 : THREE.MathUtils.lerp(0.05, 0.28, t);
     } else {
       // Morning through afternoon Khartoum sunshine
       const t = THREE.MathUtils.smoothstep(sunElev, 0.24, 0.65);
-      bg.copy(twilightBg).lerp(dayBg, t);
-      this.sunLight.color.copy(twilightSun).lerp(daySun, t);
+      bg.copy(TWILIGHT_BG_COLOR).lerp(DAY_BG_COLOR, t);
+      this.sunLight.color.copy(TWILIGHT_SUN_COLOR).lerp(DAY_SUN_COLOR, t);
       this.sunLight.intensity = THREE.MathUtils.lerp(1.55, 2.15, t);
-      this.hemiLight.color.copy(dayHemiSky);
-      this.hemiLight.groundColor.copy(dayHemiGround);
+      this.hemiLight.color.copy(DAY_HEMI_SKY_COLOR);
+      this.hemiLight.groundColor.copy(DAY_HEMI_GROUND_COLOR);
       this.hemiLight.intensity = THREE.MathUtils.lerp(0.54, 0.72, t);
       this.rimLight.intensity = isLow ? 0 : THREE.MathUtils.lerp(0.28, 0.45, t);
     }

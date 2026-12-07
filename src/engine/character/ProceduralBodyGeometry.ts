@@ -770,12 +770,18 @@ export function applySkirtSkinWeights(
  * with optional visibility flags for covered regions (e.g. skip bare leg skin inside long trousers
  * to eliminate z-fighting/clipping while keeping continuous skinned geometry).
  */
+const skinPartsCache = new Map<string, THREE.BufferGeometry>();
+
 export function buildAnatomicalSkinParts(opts: {
   gender: 'male' | 'female';
   includeBareLowerLegs: boolean;
   includeBareFeet: boolean;
   includeBareUpperArms: boolean;
 }): THREE.BufferGeometry {
+  const cacheKey = `${opts.gender}|${opts.includeBareLowerLegs ? 1 : 0}|${opts.includeBareFeet ? 1 : 0}|${opts.includeBareUpperArms ? 1 : 0}`;
+  const cached = skinPartsCache.get(cacheKey);
+  if (cached) return cached;
+
   const parts: THREE.BufferGeometry[] = [];
 
   // 1. Torso + Neck (LatheGeometry)
@@ -854,5 +860,11 @@ export function buildAnatomicalSkinParts(opts: {
     }
   }
 
-  return mergeCompatibleGeometries(parts);
+  const merged = mergeCompatibleGeometries(parts);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingBox();
+  merged.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.85);
+  merged.userData.__sharedCached = true;
+  skinPartsCache.set(cacheKey, merged);
+  return merged;
 }

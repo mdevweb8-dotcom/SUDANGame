@@ -43,6 +43,25 @@ export interface DrivingInput {
   handbrake: boolean;
 }
 
+const _seatLocalScratch = new THREE.Vector3();
+const _seatWorldScratch = new THREE.Vector3();
+const _eyeWorldScratch = new THREE.Vector3();
+const _seatResultScratch: {
+  position: THREE.Vector3;
+  localOffset: THREE.Vector3;
+  seatYaw: number;
+  yaw: number;
+  eyeWorld: THREE.Vector3;
+  sitPose: SeatPostureType;
+} = {
+  position: _seatWorldScratch,
+  localOffset: _seatLocalScratch,
+  seatYaw: 0,
+  yaw: 0,
+  eyeWorld: _eyeWorldScratch,
+  sitPose: 'car_driver',
+};
+
 export class VehicleController {
   public readonly group = new THREE.Group();
   private entities = new Map<string, DrivableVehicleEntity>();
@@ -193,12 +212,14 @@ export class VehicleController {
 
   public findNearestEnterable(playerPos: THREE.Vector3): DrivableVehicleEntity | null {
     let best: DrivableVehicleEntity | null = null;
-    let bestDist = Infinity;
+    let bestDistSq = Infinity;
     for (const v of this.entities.values()) {
-      const dist = Math.hypot(v.position.x - playerPos.x, v.position.z - playerPos.z);
+      const dx = v.position.x - playerPos.x;
+      const dz = v.position.z - playerPos.z;
+      const distSq = dx * dx + dz * dz;
       const maxRange = Math.max(2.6, v.spec.dimensions.length * 0.55 + 1.35);
-      if (dist <= maxRange && dist < bestDist) {
-        bestDist = dist;
+      if (distSq <= maxRange * maxRange && distSq < bestDistSq) {
+        bestDistSq = distSq;
         best = v;
       }
     }
@@ -290,34 +311,39 @@ export class VehicleController {
 
     const isCar = v.spec.category === 'car';
     const seatY = isCar ? seat.localOffset.y - 0.08 : seat.localOffset.y;
-    const localPos = new THREE.Vector3(seat.localOffset.x, seatY, seat.localOffset.z);
-    const seatWorld = localPos.clone().applyMatrix4(v.rig.bodyTiltGroup.matrixWorld);
+    _seatLocalScratch.set(seat.localOffset.x, seatY, seat.localOffset.z);
+    _seatWorldScratch.copy(_seatLocalScratch).applyMatrix4(v.rig.bodyTiltGroup.matrixWorld);
 
     const eyeSpec = seat.eyeOffset ?? v.spec.driverEyeOffset;
-    const eyeWorld = new THREE.Vector3(eyeSpec.x, eyeSpec.y, eyeSpec.z).applyMatrix4(
-      v.rig.bodyTiltGroup.matrixWorld
-    );
+    _eyeWorldScratch
+      .set(eyeSpec.x, eyeSpec.y, eyeSpec.z)
+      .applyMatrix4(v.rig.bodyTiltGroup.matrixWorld);
 
     const seatYaw = seat.seatYaw ?? 0;
-    return {
-      position: seatWorld,
-      localOffset: localPos,
-      seatYaw,
-      yaw: v.yaw + seatYaw,
-      eyeWorld,
-      sitPose: seat.sitPose ?? (seat.role === 'passenger' ? 'car_passenger' : 'car_driver'),
-    };
+    _seatResultScratch.seatYaw = seatYaw;
+    _seatResultScratch.yaw = v.yaw + seatYaw;
+    _seatResultScratch.sitPose =
+      seat.sitPose ?? (seat.role === 'passenger' ? 'car_passenger' : 'car_driver');
+    return _seatResultScratch;
   }
 
   public updateNearbyBusDoors(delta: number, playerPos: THREE.Vector3): void {
     const dt = Math.min(delta, 0.05);
+    const maxDistSq = 4.8 * 4.8;
     for (const v of this.entities.values()) {
       if (!v.rig.busDoorPivot) continue;
-      const dist = Math.hypot(v.position.x - playerPos.x, v.position.z - playerPos.z);
-      const shouldOpen = !v.occupiedByPlayer && dist <= 4.8;
+      const dx = v.position.x - playerPos.x;
+      const dz = v.position.z - playerPos.z;
+      const shouldOpen = !v.occupiedByPlayer && dx * dx + dz * dz <= maxDistSq;
       const targetAngle = shouldOpen ? Math.PI * 0.48 : 0;
-      v.busDoorAngle = THREE.MathUtils.damp(v.busDoorAngle, targetAngle, 7.5, dt);
-      v.rig.busDoorPivot.rotation.y = v.busDoorAngle;
+      const nextAngle = THREE.MathUtils.damp(v.busDoorAngle, targetAngle, 7.5, dt);
+      if (
+        Math.abs(nextAngle - v.busDoorAngle) > 0.0004 ||
+        Math.abs(v.rig.busDoorPivot.rotation.y - nextAngle) > 0.0004
+      ) {
+        v.busDoorAngle = nextAngle;
+        v.rig.busDoorPivot.rotation.y = nextAngle;
+      }
     }
   }
 

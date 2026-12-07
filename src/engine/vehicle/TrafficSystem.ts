@@ -63,10 +63,23 @@ export class TrafficSystem {
   private signalGreenMat: THREE.MeshStandardMaterial;
   private lowPowerMode = false;
   private readonly outerLoop: THREE.Vector3[];
+  private readonly outerLoopMeta: { len: number; fwdX: number; fwdZ: number; targetYaw: number }[];
 
   constructor(private physics?: PhysicsSystem) {
     this.group.name = 'NpcTrafficRoot';
     this.outerLoop = buildRoundedAvenueLoop();
+    this.outerLoopMeta = this.outerLoop.map((p0, idx) => {
+      const p1 = this.outerLoop[(idx + 1) % this.outerLoop.length];
+      const dx = p1.x - p0.x;
+      const dz = p1.z - p0.z;
+      const len = Math.max(0.1, Math.hypot(dx, dz));
+      return {
+        len,
+        fwdX: dx / len,
+        fwdZ: dz / len,
+        targetYaw: Math.atan2(dx, dz),
+      };
+    });
 
     this.signalRedMat = new THREE.MeshStandardMaterial({
       color: '#7f1d1d',
@@ -217,11 +230,14 @@ export class TrafficSystem {
     yaw: number;
   } | null {
     let best: TrafficAgent | null = null;
-    let bestDist = Infinity;
+    let bestDistSq = Infinity;
+    const maxRangeSq = maxRange * maxRange;
     for (const a of this.agents) {
-      const d = Math.hypot(a.position.x - playerPos.x, a.position.z - playerPos.z);
-      if (d <= maxRange && d < bestDist) {
-        bestDist = d;
+      const dx = a.position.x - playerPos.x;
+      const dz = a.position.z - playerPos.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= maxRangeSq && dSq < bestDistSq) {
+        bestDistSq = dSq;
         best = a;
       }
     }
@@ -268,12 +284,16 @@ export class TrafficSystem {
       this.signalRedMat.emissiveIntensity = this.signalGreenForMain ? 0.15 : 1.8;
     }
 
-    for (const agent of this.agents) {
-      const p0 = agent.lanePoints[agent.segmentIndex];
-      const p1 = agent.lanePoints[(agent.segmentIndex + 1) % agent.lanePoints.length];
-      const segLen = Math.max(0.1, p0.distanceTo(p1));
-      const fwdX = (p1.x - p0.x) / segLen;
-      const fwdZ = (p1.z - p0.z) / segLen;
+    const yieldPlayerSq = 7.8 * 7.8;
+    const yieldOtherSq = 7.5 * 7.5;
+    const farWheelSq = 65 * 65;
+
+    for (let i = 0; i < this.agents.length; i++) {
+      const agent = this.agents[i];
+      const meta = this.outerLoopMeta[agent.segmentIndex];
+      const segLen = meta.len;
+      const fwdX = meta.fwdX;
+      const fwdZ = meta.fwdZ;
 
       let shouldYield = false;
 
@@ -289,22 +309,27 @@ export class TrafficSystem {
 
       const dxP = playerPos.x - agent.position.x;
       const dzP = playerPos.z - agent.position.z;
-      const distP = Math.hypot(dxP, dzP);
-      if (distP < 7.8) {
+      const distPSq = dxP * dxP + dzP * dzP;
+      if (distPSq < yieldPlayerSq) {
+        const distP = Math.sqrt(distPSq);
         const dot = (dxP * fwdX + dzP * fwdZ) / Math.max(0.01, distP);
         if (dot > 0.62) shouldYield = true;
       }
 
-      for (const other of this.agents) {
-        if (other.id === agent.id) continue;
-        const dxO = other.position.x - agent.position.x;
-        const dzO = other.position.z - agent.position.z;
-        const distO = Math.hypot(dxO, dzO);
-        if (distO < 7.5) {
-          const dot = (dxO * fwdX + dzO * fwdZ) / Math.max(0.01, distO);
-          if (dot > 0.68) {
-            shouldYield = true;
-            break;
+      if (!shouldYield) {
+        for (let j = 0; j < this.agents.length; j++) {
+          if (i === j) continue;
+          const other = this.agents[j];
+          const dxO = other.position.x - agent.position.x;
+          const dzO = other.position.z - agent.position.z;
+          const distOSq = dxO * dxO + dzO * dzO;
+          if (distOSq < yieldOtherSq) {
+            const distO = Math.sqrt(distOSq);
+            const dot = (dxO * fwdX + dzO * fwdZ) / Math.max(0.01, distO);
+            if (dot > 0.68) {
+              shouldYield = true;
+              break;
+            }
           }
         }
       }
@@ -317,21 +342,23 @@ export class TrafficSystem {
       agent.currentSpeed = THREE.MathUtils.damp(agent.currentSpeed, targetSpeed, 6, dt);
       agent.rig.brakeLightMat.emissiveIntensity = agent.currentSpeed < 1.2 ? 2.2 : 0.3;
       agent.rig.headlightMat.emissiveIntensity = isNight ? 2.1 : 0.65;
-      if (agent.rig.headlightGlowMesh) {
+      if (agent.rig.headlightGlowMesh && agent.rig.headlightGlowMesh.visible !== isNight) {
         agent.rig.headlightGlowMesh.visible = isNight;
       }
 
-      agent.t += (agent.currentSpeed * dt) / segLen;
-      while (agent.t >= 1) {
-        agent.t -= 1;
-        agent.segmentIndex = (agent.segmentIndex + 1) % agent.lanePoints.length;
+      if (Math.abs(agent.currentSpeed) > 0.01) {
+        agent.t += (agent.currentSpeed * dt) / segLen;
+        while (agent.t >= 1) {
+          agent.t -= 1;
+          agent.segmentIndex = (agent.segmentIndex + 1) % agent.lanePoints.length;
+        }
       }
 
       const curP0 = agent.lanePoints[agent.segmentIndex];
       const curP1 = agent.lanePoints[(agent.segmentIndex + 1) % agent.lanePoints.length];
       agent.position.lerpVectors(curP0, curP1, agent.t);
 
-      const targetYaw = Math.atan2(curP1.x - curP0.x, curP1.z - curP0.z);
+      const targetYaw = this.outerLoopMeta[agent.segmentIndex].targetYaw;
       let diff = ((targetYaw - agent.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
       if (diff < -Math.PI) diff += Math.PI * 2;
       const prevYaw = agent.yaw;
@@ -351,9 +378,11 @@ export class TrafficSystem {
       agent.rig.root.position.copy(agent.position);
       agent.rig.root.rotation.y = agent.yaw;
 
-      const spinDelta = (agent.currentSpeed * dt) / Math.max(0.15, agent.wheelRadius);
-      for (const w of agent.rig.wheelSpinMeshes) {
-        w.rotation.x += spinDelta;
+      if (Math.abs(agent.currentSpeed) > 0.04 && distPSq < farWheelSq) {
+        const spinDelta = (agent.currentSpeed * dt) / Math.max(0.15, agent.wheelRadius);
+        for (const w of agent.rig.wheelSpinMeshes) {
+          w.rotation.x += spinDelta;
+        }
       }
     }
   }

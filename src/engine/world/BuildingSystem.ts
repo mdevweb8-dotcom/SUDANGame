@@ -27,6 +27,7 @@ interface PatrollingNpc {
   talkPhase: number;
   pauseTimer: number;
   lodTickCounter: number;
+  animAccumDt: number;
   greetingAr: string;
 }
 
@@ -324,7 +325,8 @@ export class BuildingSystem {
         walkPhase: Math.random() * Math.PI * 2,
         talkPhase: Math.random() * Math.PI * 2,
         pauseTimer: 0,
-        lodTickCounter: 0,
+        lodTickCounter: this.patrollingNpcs.length % 4,
+        animAccumDt: 0,
         greetingAr: s.greetingAr,
       });
 
@@ -344,8 +346,10 @@ export class BuildingSystem {
     const dt = Math.min(delta, 0.05);
     this.npcAi.advanceClock(dt);
 
-    for (const npc of this.patrollingNpcs) {
+    for (let i = 0; i < this.patrollingNpcs.length; i++) {
+      const npc = this.patrollingNpcs[i];
       npc.lodTickCounter = (npc.lodTickCounter + 1) % 4;
+      npc.animAccumDt += dt;
       const pos = npc.handle.group.position;
       const distToPlayer = playerOrVehiclePos
         ? Math.hypot(playerOrVehiclePos.x - pos.x, playerOrVehiclePos.z - pos.z)
@@ -355,10 +359,18 @@ export class BuildingSystem {
       const isCloseToPlayer = distToPlayer <= 5.2;
       const isConversing = distToPlayer <= 3.1;
 
-      const mat = npc.handle.speechSprite.material as THREE.SpriteMaterial;
-      const targetOpacity = isCloseToPlayer ? 1 : 0;
-      mat.opacity = THREE.MathUtils.damp(mat.opacity, targetOpacity, 9, dt);
-      npc.handle.speechSprite.visible = mat.opacity > 0.03;
+      if (distToPlayer <= 12) {
+        const mat = npc.handle.speechSprite.material as THREE.SpriteMaterial;
+        const targetOpacity = isCloseToPlayer ? 1 : 0;
+        mat.opacity = THREE.MathUtils.damp(mat.opacity, targetOpacity, 9, dt);
+        npc.handle.speechSprite.visible = mat.opacity > 0.03;
+      } else if (npc.handle.speechSprite.visible) {
+        const mat = npc.handle.speechSprite.material as THREE.SpriteMaterial;
+        mat.opacity = 0;
+        npc.handle.speechSprite.visible = false;
+      }
+
+      const skipFacial = distToPlayer > 18;
 
       if (isConversing && playerOrVehiclePos) {
         const targetYaw = Math.atan2(
@@ -370,7 +382,9 @@ export class BuildingSystem {
         npc.handle.group.rotation.y += diff * Math.min(1, dt * 8);
         npc.talkPhase += dt * 3.8;
 
-        npc.handle.animator.update(npc.handle.rig, dt, {
+        const stepDt = npc.animAccumDt;
+        npc.animAccumDt = 0;
+        npc.handle.animator.update(npc.handle.rig, stepDt, {
           horizontalSpeed: 0,
           verticalVelocity: 0,
           isGrounded: true,
@@ -383,12 +397,18 @@ export class BuildingSystem {
           transitionState: 'none',
           standingUpTimer: 0,
           lookPitch: 0,
+          skipFacial,
         });
       } else {
         const target = npc.waypoints[npc.wpIndex];
         const dx = target.x - pos.x;
         const dz = target.z - pos.z;
         const distToWp = Math.hypot(dx, dz);
+
+        const shouldAnimate =
+          ai.lod === 'high' ||
+          (ai.lod === 'medium' && (npc.lodTickCounter & 1) === 0) ||
+          npc.lodTickCounter === 0;
 
         if (distToWp < 0.35 || ai.state === 'Rest') {
           npc.pauseTimer += dt;
@@ -397,8 +417,10 @@ export class BuildingSystem {
             npc.wpIndex = (npc.wpIndex + 1) % npc.waypoints.length;
           }
           npc.walkPhase += dt * 2.0;
-          if (ai.lod === 'high') {
-            npc.handle.animator.update(npc.handle.rig, dt, {
+          if (shouldAnimate) {
+            const stepDt = npc.animAccumDt;
+            npc.animAccumDt = 0;
+            npc.handle.animator.update(npc.handle.rig, stepDt, {
               horizontalSpeed: 0,
               verticalVelocity: 0,
               isGrounded: true,
@@ -411,6 +433,7 @@ export class BuildingSystem {
               transitionState: 'none',
               standingUpTimer: 0,
               lookPitch: 0,
+              skipFacial,
             });
           }
         } else {
@@ -425,10 +448,10 @@ export class BuildingSystem {
           npc.handle.group.rotation.y += diff * Math.min(1, dt * 8);
 
           npc.walkPhase += dt * 6.8;
-          const shouldAnimateBones =
-            ai.lod === 'high' || (ai.lod === 'medium' && npc.lodTickCounter === 0);
-          if (shouldAnimateBones) {
-            npc.handle.animator.update(npc.handle.rig, dt, {
+          if (shouldAnimate) {
+            const stepDt = npc.animAccumDt;
+            npc.animAccumDt = 0;
+            npc.handle.animator.update(npc.handle.rig, stepDt, {
               horizontalSpeed: npc.speed * speedScale,
               verticalVelocity: 0,
               isGrounded: true,
@@ -441,6 +464,7 @@ export class BuildingSystem {
               transitionState: 'none',
               standingUpTimer: 0,
               lookPitch: 0,
+              skipFacial,
             });
           }
         }
@@ -451,5 +475,15 @@ export class BuildingSystem {
         interact.position.set(pos.x, 0, pos.z);
       }
     }
+  }
+
+  public dispose(): void {
+    for (const npc of this.patrollingNpcs) {
+      npc.handle.rig.dispose?.();
+      const sm = npc.handle.speechSprite.material as THREE.SpriteMaterial;
+      sm.map?.dispose();
+      sm.dispose();
+    }
+    this.patrollingNpcs.length = 0;
   }
 }

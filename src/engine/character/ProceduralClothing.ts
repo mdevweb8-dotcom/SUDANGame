@@ -582,10 +582,16 @@ export const CLOTHING_REGISTRY: Record<PolyClothingOption, ClothingDefinition> =
 /**
  * Builds Trousers / Sirwal / Shorts along the leg CatmullRomCurve3 paths.
  */
+const pantsGeometryCache = new Map<string, THREE.BufferGeometry>();
+
 export function buildPantsGeometry(
   pantsStyle: PolyPantsOption,
   isFullRobe: boolean
 ): THREE.BufferGeometry | null {
+  const cacheKey = `${pantsStyle}|${isFullRobe ? 1 : 0}`;
+  const cached = pantsGeometryCache.get(cacheKey);
+  if (cached) return cached;
+
   const parts: THREE.BufferGeometry[] = [];
   const isShorts = pantsStyle === 'شورت' && !isFullRobe;
   const minFraction = isFullRobe ? 0.72 : 0.0;
@@ -634,13 +640,24 @@ export function buildPantsGeometry(
     parts.push(legCloth);
   }
 
-  return mergeCompatibleGeometries(parts);
+  const merged = mergeCompatibleGeometries(parts);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingBox();
+  merged.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.85);
+  merged.userData.__sharedCached = true;
+  pantsGeometryCache.set(cacheKey, merged);
+  return merged;
 }
 
 /**
  * Builds sculpted Shoes (Markoub / Sneakers / Boots) grounded cleanly at y = 0.00.
  */
+const shoesGeometryCache = new Map<PolyShoesOption, THREE.BufferGeometry>();
+
 export function buildShoesGeometry(shoesStyle: PolyShoesOption): THREE.BufferGeometry {
+  const cached = shoesGeometryCache.get(shoesStyle);
+  if (cached) return cached;
+
   const parts: THREE.BufferGeometry[] = [];
 
   for (const side of [1, -1] as const) {
@@ -686,12 +703,28 @@ export function buildShoesGeometry(shoesStyle: PolyShoesOption): THREE.BufferGeo
     }
 
     const footGeo = mergeCompatibleGeometries(footParts);
+    footParts.forEach((p) => p.dispose());
     applyAnatomicalSkinWeights(footGeo, side === 1 ? 'foot_L' : 'foot_R');
     parts.push(footGeo);
   }
 
-  return mergeCompatibleGeometries(parts);
+  const merged = mergeCompatibleGeometries(parts);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingBox();
+  merged.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.85);
+  merged.userData.__sharedCached = true;
+  shoesGeometryCache.set(shoesStyle, merged);
+  return merged;
 }
+
+const hairHeadwearCache = new Map<
+  string,
+  {
+    hairGeo: THREE.BufferGeometry | null;
+    headwearGeo: THREE.BufferGeometry | null;
+    headwearBandGeo: THREE.BufferGeometry | null;
+  }
+>();
 
 /**
  * Builds hair & headwear geometries bound cleanly to the Head bone.
@@ -704,6 +737,11 @@ export function buildHairAndHeadwearGeometry(
   headwearGeo: THREE.BufferGeometry | null;
   headwearBandGeo: THREE.BufferGeometry | null;
 } {
+  const isPolice = clothingStyle === 'لبس شرطة';
+  const cacheKey = `${hairStyle}|${isPolice ? 1 : 0}`;
+  const cached = hairHeadwearCache.get(cacheKey);
+  if (cached) return cached;
+
   const r = CANONICAL_LANDMARKS.headRadius;
   const cy = CANONICAL_LANDMARKS.headCenterY;
 
@@ -729,6 +767,7 @@ export function buildHairAndHeadwearGeometry(
     parts.push(drape);
 
     hairGeo = mergeCompatibleGeometries(parts);
+    parts.forEach((p) => p.dispose());
     applyAnatomicalSkinWeights(hairGeo, 'head');
   } else if (hairStyle === 'كيرلي') {
     const afro = new THREE.SphereGeometry(r * 1.18, 20, 16);
@@ -751,7 +790,7 @@ export function buildHairAndHeadwearGeometry(
     band.translate(0, cy + 0.06, -0.004);
     applyAnatomicalSkinWeights(band, 'head');
     headwearBandGeo = band;
-  } else if (hairStyle === 'كاب' || clothingStyle === 'لبس شرطة') {
+  } else if (hairStyle === 'كاب' || isPolice) {
     const parts: THREE.BufferGeometry[] = [];
     const dome = new THREE.SphereGeometry(r * 1.05, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
     dome.scale(0.95, 1.08, 1.05);
@@ -764,11 +803,27 @@ export function buildHairAndHeadwearGeometry(
     parts.push(visor);
 
     headwearGeo = mergeCompatibleGeometries(parts);
+    parts.forEach((p) => p.dispose());
     applyAnatomicalSkinWeights(headwearGeo, 'head');
   }
 
-  return { hairGeo, headwearGeo, headwearBandGeo };
+  for (const g of [hairGeo, headwearGeo, headwearBandGeo]) {
+    if (g) {
+      g.computeBoundingBox();
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.85);
+      g.userData.__sharedCached = true;
+    }
+  }
+
+  const res = { hairGeo, headwearGeo, headwearBandGeo };
+  hairHeadwearCache.set(cacheKey, res);
+  return res;
 }
+
+const topClothingCache = new Map<
+  string,
+  { main: THREE.BufferGeometry; accent: THREE.BufferGeometry | null }
+>();
 
 /**
  * High-level builder combining selected clothing, pants, shoes, and headwear.
@@ -781,10 +836,22 @@ export function buildFullClothingPackage(opts: {
   shoesStyle: PolyShoesOption;
 }): ClothingBuildResult {
   const def = CLOTHING_REGISTRY[opts.clothingStyle] ?? CLOTHING_REGISTRY['جلابية'];
-  const { main: topGeometry, accent: accentGeometry } = def.buildTop(
-    opts.gender,
-    opts.clothingColor
-  );
+  const topKey = `${def.id}|${opts.gender}`;
+  let topPack = topClothingCache.get(topKey);
+  if (!topPack) {
+    const built = def.buildTop(opts.gender, opts.clothingColor);
+    built.main.computeBoundingBox();
+    built.main.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.85);
+    built.main.userData.__sharedCached = true;
+    if (built.accent) {
+      built.accent.computeBoundingBox();
+      built.accent.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.85);
+      built.accent.userData.__sharedCached = true;
+    }
+    topPack = built;
+    topClothingCache.set(topKey, topPack);
+  }
+  const { main: topGeometry, accent: accentGeometry } = topPack;
 
   const bottomGeometry = buildPantsGeometry(opts.pantsStyle, def.fullLengthRobe);
   const shoesGeometry = buildShoesGeometry(opts.shoesStyle);

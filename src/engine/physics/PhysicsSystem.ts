@@ -38,6 +38,9 @@ const WORLD_MIN_BOUND = -144;
 const WORLD_MAX_BOUND = 144;
 const PLAYER_COLLIDER_RADIUS = 0.36;
 
+const _whiskerOffsets = new Float64Array(27);
+const _rayOriginScratch = { x: 0, y: 0, z: 0 };
+
 function cellKey(cx: number, cz: number): number {
   return (cx + GRID_OFFSET) * 1024 + (cz + GRID_OFFSET);
 }
@@ -652,9 +655,12 @@ export class PhysicsSystem {
       grounded = true;
     }
 
-    if (this.rapierReady && this.playerBody && this.world) {
-      this.playerBody.setTranslation({ x: nextX, y: nextY + 0.9, z: nextZ }, true);
-      this.world.step();
+    if (
+      this.rapierReady &&
+      this.playerBody &&
+      (horizDist > 1e-4 || Math.abs(nextY - currentFeet.y) > 1e-4)
+    ) {
+      this.playerBody.setTranslation({ x: nextX, y: nextY + 0.9, z: nextZ }, false);
     }
 
     return { x: nextX, y: nextY, z: nextZ, grounded };
@@ -687,35 +693,45 @@ export class PhysicsSystem {
     const uy = dir.z * rx - dir.x * rz;
     const uz = dir.y * rx;
 
-    const offsets: [number, number, number][] = [
-      [0, 0, 0],
-      [rx * 0.16, 0, rz * 0.16],
-      [-rx * 0.16, 0, -rz * 0.16],
-      [ux * 0.14, uy * 0.14, uz * 0.14],
-      [-ux * 0.14, -uy * 0.14, -uz * 0.14],
-      [rx * 0.12 + ux * 0.11, uy * 0.11, rz * 0.12 + uz * 0.11],
-      [-rx * 0.12 + ux * 0.11, uy * 0.11, -rz * 0.12 + uz * 0.11],
-      [rx * 0.12 - ux * 0.11, -uy * 0.11, rz * 0.12 - uz * 0.11],
-      [-rx * 0.12 - ux * 0.11, -uy * 0.11, -rz * 0.12 - uz * 0.11],
-    ];
+    const rx16 = rx * 0.16;
+    const rz16 = rz * 0.16;
+    const ux14 = ux * 0.14;
+    const uy14 = uy * 0.14;
+    const uz14 = uz * 0.14;
+    const rx12 = rx * 0.12;
+    const rz12 = rz * 0.12;
+    const ux11 = ux * 0.11;
+    const uy11 = uy * 0.11;
+    const uz11 = uz * 0.11;
 
-    for (let o = 0; o < offsets.length; o++) {
-      const [ox, oy, oz] = offsets[o];
-      const rayOrigin = { x: origin.x + ox, y: origin.y + oy, z: origin.z + oz };
+    _whiskerOffsets[0] = 0; _whiskerOffsets[1] = 0; _whiskerOffsets[2] = 0;
+    _whiskerOffsets[3] = rx16; _whiskerOffsets[4] = 0; _whiskerOffsets[5] = rz16;
+    _whiskerOffsets[6] = -rx16; _whiskerOffsets[7] = 0; _whiskerOffsets[8] = -rz16;
+    _whiskerOffsets[9] = ux14; _whiskerOffsets[10] = uy14; _whiskerOffsets[11] = uz14;
+    _whiskerOffsets[12] = -ux14; _whiskerOffsets[13] = -uy14; _whiskerOffsets[14] = -uz14;
+    _whiskerOffsets[15] = rx12 + ux11; _whiskerOffsets[16] = uy11; _whiskerOffsets[17] = rz12 + uz11;
+    _whiskerOffsets[18] = -rx12 + ux11; _whiskerOffsets[19] = uy11; _whiskerOffsets[20] = -rz12 + uz11;
+    _whiskerOffsets[21] = rx12 - ux11; _whiskerOffsets[22] = -uy11; _whiskerOffsets[23] = rz12 - uz11;
+    _whiskerOffsets[24] = -rx12 - ux11; _whiskerOffsets[25] = -uy11; _whiskerOffsets[26] = -rz12 - uz11;
+
+    for (let o = 0; o < 27; o += 3) {
+      _rayOriginScratch.x = origin.x + _whiskerOffsets[o];
+      _rayOriginScratch.y = origin.y + _whiskerOffsets[o + 1];
+      _rayOriginScratch.z = origin.z + _whiskerOffsets[o + 2];
       for (let i = 0; i < candidates.length; i++) {
         const box = candidates[i];
         // Ignore hits if whisker origin starts slightly embedded inside the box itself
         if (
-          rayOrigin.x >= box.minX &&
-          rayOrigin.x <= box.maxX &&
-          rayOrigin.y >= box.minY &&
-          rayOrigin.y <= box.maxY &&
-          rayOrigin.z >= box.minZ &&
-          rayOrigin.z <= box.maxZ
+          _rayOriginScratch.x >= box.minX &&
+          _rayOriginScratch.x <= box.maxX &&
+          _rayOriginScratch.y >= box.minY &&
+          _rayOriginScratch.y <= box.maxY &&
+          _rayOriginScratch.z >= box.minZ &&
+          _rayOriginScratch.z <= box.maxZ
         ) {
           continue;
         }
-        const t = this.intersectRayBox(rayOrigin, dir, box);
+        const t = this.intersectRayBox(_rayOriginScratch, dir, box);
         if (t !== null && t > 0.02 && t < minHit) {
           minHit = t;
         }

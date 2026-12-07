@@ -59,6 +59,9 @@ function writeJson<T>(key: string, data: T): boolean {
 }
 
 export class SaveSystem {
+  private static cachedMySudanRaw: string | null | undefined = undefined;
+  private static cachedMySudanParsed: PolyEditorCustomization | null = null;
+
   static migratePlayerData(raw: Partial<PlayerData>): PlayerData {
     const now = new Date().toISOString();
     const rawPos = raw.lastPosition || { ...GAME_START_DEFAULTS.startingPosition };
@@ -451,7 +454,7 @@ export class SaveSystem {
     return this.buildOrUpdatePlayerFromPoly(custom, null, portraitDataUrl);
   }
 
-  static savePlayer(player: PlayerData): boolean {
+  static savePlayer(player: PlayerData, options?: { skipBackup?: boolean }): boolean {
     const allPlayers = this.getAllPlayers();
     const idx = allPlayers.findIndex((p) => p.playerId === player.playerId);
     const updated = this.migratePlayerData({
@@ -465,7 +468,7 @@ export class SaveSystem {
       allPlayers.push(updated);
     }
     const ok = writeJson(STORAGE_PLAYERS_KEY, allPlayers);
-    if (ok) {
+    if (ok && !options?.skipBackup) {
       this.writeBackupSnapshot(allPlayers);
     }
     return ok;
@@ -530,11 +533,22 @@ export class SaveSystem {
       const store = getStorage();
       if (!store) return null;
       const raw = store.getItem(MY_SUDAN_CHARACTER_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as PolyEditorCustomization;
-      if (!parsed || typeof parsed.glbUrl !== 'string' || !parsed.glbUrl.trim()) {
+      if (!raw) {
+        this.cachedMySudanRaw = null;
+        this.cachedMySudanParsed = null;
         return null;
       }
+      if (raw === this.cachedMySudanRaw) {
+        return this.cachedMySudanParsed;
+      }
+      const parsed = JSON.parse(raw) as PolyEditorCustomization;
+      if (!parsed || typeof parsed.glbUrl !== 'string' || !parsed.glbUrl.trim()) {
+        this.cachedMySudanRaw = raw;
+        this.cachedMySudanParsed = null;
+        return null;
+      }
+      this.cachedMySudanRaw = raw;
+      this.cachedMySudanParsed = parsed;
       return parsed;
     } catch {
       return null;
@@ -547,11 +561,23 @@ export class SaveSystem {
       name: custom.name.trim() || custom.title || 'مواطن سوداني',
       savedAt: new Date().toISOString(),
     };
-    writeJson(MY_SUDAN_CHARACTER_KEY, stamped);
+    const store = getStorage();
+    if (store) {
+      try {
+        const serialized = JSON.stringify(stamped);
+        store.setItem(MY_SUDAN_CHARACTER_KEY, serialized);
+        this.cachedMySudanRaw = serialized;
+        this.cachedMySudanParsed = stamped;
+      } catch {
+        // ignore storage errors
+      }
+    }
     return stamped;
   }
 
   static clearMySudanCharacter(): void {
+    this.cachedMySudanRaw = null;
+    this.cachedMySudanParsed = null;
     try {
       getStorage()?.removeItem(MY_SUDAN_CHARACTER_KEY);
     } catch {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PhysicsSystem } from '../physics/PhysicsSystem';
 import { InteractionSystem } from './InteractionSystem';
 import { CharacterBuilder, CharacterRig } from '../character/CharacterBuilder';
@@ -24,6 +25,98 @@ export const SOUQ_SHOP_BOUNDS = {
   broomPos: { x: 25.2, y: 0.03, z: 35.2 },
   debtCollectorPos: { x: -12.2, y: 0, z: 66.8, yaw: 0 },
 };
+
+const SHOP_PRODUCT_MAT_POOL = new Map<string, THREE.MeshStandardMaterial>();
+function getShopStdMat(
+  color: string,
+  roughness = 0.6,
+  metalness = 0
+): THREE.MeshStandardMaterial {
+  const key = `${color}_${roughness.toFixed(2)}_${metalness.toFixed(2)}`;
+  let mat = SHOP_PRODUCT_MAT_POOL.get(key);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    mat.userData.__sharedCached = true;
+    SHOP_PRODUCT_MAT_POOL.set(key, mat);
+  }
+  return mat;
+}
+
+const SHARED_SACK_GEO = (() => {
+  const g = new THREE.BoxGeometry(0.36, 0.44, 0.28);
+  g.translate(0, 0.22, 0);
+  return g;
+})();
+const SHARED_CAN_GEO = (() => {
+  const g = new THREE.CylinderGeometry(0.08, 0.08, 0.22, 10);
+  g.translate(0, 0.11, 0);
+  return g;
+})();
+const SHARED_BOTTLE_GEO = (() => {
+  const g = new THREE.CylinderGeometry(0.05, 0.065, 0.28, 10);
+  g.translate(0, 0.14, 0);
+  return g;
+})();
+const SHARED_BOX_PROD_GEO = (() => {
+  const g = new THREE.BoxGeometry(0.24, 0.18, 0.16);
+  g.translate(0, 0.09, 0);
+  return g;
+})();
+const SHARED_DUST_GEO = new THREE.CylinderGeometry(0.24, 0.35, 0.03, 10);
+const SHARED_STAIN_GEO = new THREE.CylinderGeometry(0.14, 0.16, 0.015, 10);
+const SHARED_TRASH_BAG_GEO = new THREE.DodecahedronGeometry(0.22, 0);
+const SHARED_TRASH_KNOT_GEO = new THREE.CylinderGeometry(0.05, 0.08, 0.08, 7);
+const SHARED_CRATE_BOX_GEO = new THREE.BoxGeometry(0.56, 0.46, 0.5);
+const SHARED_CRATE_STRAP_GEO = new THREE.BoxGeometry(0.58, 0.07, 0.52);
+
+for (const g of [
+  SHARED_SACK_GEO,
+  SHARED_CAN_GEO,
+  SHARED_BOTTLE_GEO,
+  SHARED_BOX_PROD_GEO,
+  SHARED_DUST_GEO,
+  SHARED_STAIN_GEO,
+  SHARED_TRASH_BAG_GEO,
+  SHARED_TRASH_KNOT_GEO,
+  SHARED_CRATE_BOX_GEO,
+  SHARED_CRATE_STRAP_GEO,
+]) {
+  g.userData.__sharedCached = true;
+}
+
+const _shopBatchMat4 = new THREE.Matrix4();
+const _shopBatchQuat = new THREE.Quaternion();
+const _shopBatchEuler = new THREE.Euler();
+const _shopBatchPos = new THREE.Vector3();
+const _shopBatchScale = new THREE.Vector3(1, 1, 1);
+
+function mergeShopGeos(geos: THREE.BufferGeometry[], disposeInputs = true): THREE.BufferGeometry {
+  const normalized = geos.map((g) => {
+    const clean = g.index ? g.toNonIndexed() : g.clone();
+    if (!clean.attributes.normal) clean.computeVertexNormals();
+    if (!clean.attributes.uv) {
+      const c = clean.attributes.position.count;
+      clean.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(c * 2), 2));
+    }
+    for (const k of Object.keys(clean.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') {
+        clean.deleteAttribute(k);
+      }
+    }
+    return clean;
+  });
+  const merged = BufferGeometryUtils.mergeGeometries(normalized, false);
+  normalized.forEach((g) => g.dispose());
+  if (disposeInputs) geos.forEach((g) => g.dispose());
+  if (!merged) return new THREE.BoxGeometry(0.1, 0.1, 0.1);
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function freezeShopStatic(obj: THREE.Object3D): void {
+  obj.matrixAutoUpdate = false;
+  obj.updateMatrix();
+}
 
 function createShopSignTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -58,32 +151,28 @@ function createShopSignTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function getSharedProductGeo(type: 'sack' | 'can' | 'bottle' | 'box'): THREE.BufferGeometry {
+  if (type === 'sack') return SHARED_SACK_GEO;
+  if (type === 'can') return SHARED_CAN_GEO;
+  if (type === 'bottle') return SHARED_BOTTLE_GEO;
+  return SHARED_BOX_PROD_GEO;
+}
+
 function createShelfProductMesh(color: string, type: 'sack' | 'can' | 'bottle' | 'box'): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
-
-  if (type === 'sack') {
-    const sack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.28), mat);
-    sack.position.y = 0.22;
-    g.add(sack);
-  } else if (type === 'can') {
-    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.22, 10), mat);
-    can.position.y = 0.11;
-    g.add(can);
-  } else if (type === 'bottle') {
-    const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.065, 0.28, 10), mat);
-    bottle.position.y = 0.14;
-    g.add(bottle);
-  } else {
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.16), mat);
-    box.position.y = 0.09;
-    g.add(box);
-  }
+  const mat = getShopStdMat(color, 0.6);
+  const m = new THREE.Mesh(getSharedProductGeo(type), mat);
+  g.add(m);
   return g;
 }
 
 export class SouqShopBuilder {
   public readonly group = new THREE.Group();
+  private interiorStaticGroup = new THREE.Group();
+  private interiorDynamicGroup = new THREE.Group();
+  private interiorVisible = true;
+  private npcTickCounter = 0;
+  private npcAccumDt = { boss: 0, supplier: 0, customer: 0, collector: 0 };
 
   // Doors & Lights
   private doorPivotL = new THREE.Group();
@@ -146,6 +235,10 @@ export class SouqShopBuilder {
     private isLowPower: boolean
   ) {
     this.group.name = 'SouqShaabiShopRoot';
+    this.interiorStaticGroup.name = 'SouqShopInteriorStatic';
+    this.interiorDynamicGroup.name = 'SouqShopInteriorDynamic';
+    this.group.add(this.interiorStaticGroup);
+    this.group.add(this.interiorDynamicGroup);
   }
 
   public async buildAsync(charBuilder: CharacterBuilder): Promise<void> {
@@ -174,6 +267,7 @@ export class SouqShopBuilder {
     const floor = new THREE.Mesh(new THREE.BoxGeometry(width, 0.04, depth), floorMat);
     floor.position.set(centerX, 0.01, centerZ);
     floor.receiveShadow = true;
+    freezeShopStatic(floor);
     this.group.add(floor);
     this.physics.addFloorSlab({
       id: 'shop_floor_slab',
@@ -196,12 +290,14 @@ export class SouqShopBuilder {
     const apron = new THREE.Mesh(new THREE.BoxGeometry(width + 2.0, 0.006, 3.8), apronMat);
     apron.position.set(centerX, 0.008, minZ - 1.9);
     apron.receiveShadow = true;
+    freezeShopStatic(apron);
     this.group.add(apron);
 
     // Weathered corrugated roof canopy (overlaps wall top by 1cm to prevent corner sky slivers)
     const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.6, 0.18, depth + 0.6), roofMat);
     roof.position.set(centerX, wallH + 0.08, centerZ);
     roof.castShadow = true;
+    freezeShopStatic(roof);
     this.group.add(roof);
     this.physics.addStaticBox(
       {
@@ -225,6 +321,7 @@ export class SouqShopBuilder {
     awning.position.set(centerX, wallH - 0.2, minZ - 1.1);
     awning.rotation.x = 0.12;
     awning.castShadow = true;
+    freezeShopStatic(awning);
     this.group.add(awning);
     this.physics.addStaticBox(
       {
@@ -240,6 +337,7 @@ export class SouqShopBuilder {
       false
     );
 
+    const wallGeos: THREE.BufferGeometry[] = [];
     const addWall = (
       id: string,
       wx: number,
@@ -251,11 +349,9 @@ export class SouqShopBuilder {
       blocksPlayer = true,
       blocksCamera = true
     ) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), wallMat);
-      m.position.set(wx, wy, wz);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      this.group.add(m);
+      const box = new THREE.BoxGeometry(sx, sy, sz);
+      box.translate(wx, wy, wz);
+      wallGeos.push(box);
       if (blocksPlayer || blocksCamera) {
         this.physics.addStaticBox(
           {
@@ -287,6 +383,12 @@ export class SouqShopBuilder {
     addWall('shop_wall_front_r', maxX + 0.13 - rightWidth * 0.5, wallH * 0.5, minZ, rightWidth, wallH, 0.26);
     addWall('shop_wall_front_lintel', doorPos.x, 2.9, minZ, 2.44, 1.2, 0.26, false, true);
 
+    const mergedWalls = new THREE.Mesh(mergeShopGeos(wallGeos, true), wallMat);
+    mergedWalls.castShadow = true;
+    mergedWalls.receiveShadow = true;
+    freezeShopStatic(mergedWalls);
+    this.group.add(mergedWalls);
+
     // Prominent Shop Signboard above entrance (camera-blocking only)
     const signTex = createShopSignTexture();
     const signMesh = new THREE.Mesh(
@@ -294,6 +396,7 @@ export class SouqShopBuilder {
       new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.4 })
     );
     signMesh.position.set(doorPos.x, 3.25, minZ - 0.2);
+    freezeShopStatic(signMesh);
     this.group.add(signMesh);
     this.physics.addStaticBox(
       {
@@ -342,7 +445,8 @@ export class SouqShopBuilder {
       new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.4 })
     );
     switchPlate.position.set(doorPos.x + 1.5, 1.35, minZ + 0.17);
-    this.group.add(switchPlate);
+    freezeShopStatic(switchPlate);
+    this.interiorStaticGroup.add(switchPlate);
 
     this.lightSwitchLedMat = new THREE.MeshStandardMaterial({
       color: '#ef4444',
@@ -351,7 +455,8 @@ export class SouqShopBuilder {
     });
     const switchLed = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.09), this.lightSwitchLedMat);
     switchLed.position.set(doorPos.x + 1.5, 1.38, minZ + 0.18);
-    this.group.add(switchLed);
+    freezeShopStatic(switchLed);
+    this.interiorStaticGroup.add(switchLed);
 
     this.interactions.register({
       id: 'shop_light_switch',
@@ -368,36 +473,89 @@ export class SouqShopBuilder {
       emissive: '#fef08a',
       emissiveIntensity: 0,
     });
+    const tubeGeos: THREE.BufferGeometry[] = [];
     for (const lz of [37.0, 40.0]) {
-      const tube = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 0.15), this.bulbMat);
-      tube.position.set(centerX, wallH - 0.1, lz);
-      this.group.add(tube);
+      const tg = new THREE.BoxGeometry(2.4, 0.08, 0.15);
+      tg.translate(centerX, wallH - 0.1, lz);
+      tubeGeos.push(tg);
     }
+    const mergedTubes = new THREE.Mesh(mergeShopGeos(tubeGeos, true), this.bulbMat);
+    freezeShopStatic(mergedTubes);
+    this.interiorStaticGroup.add(mergedTubes);
 
     if (!this.isLowPower) {
       this.interiorLight = new THREE.PointLight(0xfff3d4, 0, 16.0, 1.3);
       this.interiorLight.position.set(centerX, 2.9, centerZ);
-      this.group.add(this.interiorLight);
+      this.interiorStaticGroup.add(this.interiorLight);
     }
   }
 
   private buildInteriorFurnishings(): void {
-    const woodMat = new THREE.MeshStandardMaterial({ color: '#543823', roughness: 0.82 });
-    const metalMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.75 });
+    const woodMat = getShopStdMat('#543823', 0.82);
+    const metalMat = getShopStdMat('#334155', 0.45, 0.75);
+    const counterTopMat = getShopStdMat('#f8fafc', 0.35);
+    const emptySlotMat = getShopStdMat('#d97706', 0.5);
+    const regBodyMat = getShopStdMat('#1e293b', 0.35, 0.65);
+    const scalePanMat = getShopStdMat('#cbd5e1', 0.25, 0.85);
+    const regScreenMat = new THREE.MeshStandardMaterial({
+      color: '#059669',
+      emissive: '#10b981',
+      emissiveIntensity: 0.5,
+    });
+    const scaleDialMat = new THREE.MeshStandardMaterial({
+      color: '#064e3b',
+      emissive: '#10b981',
+      emissiveIntensity: 0.35,
+    });
+    const fridgeBodyMat = getShopStdMat('#f1f5f9', 0.4);
+    const fridgeGlassMat = new THREE.MeshStandardMaterial({
+      color: '#bae6fd',
+      emissive: '#38bdf8',
+      emissiveIntensity: 0.22,
+      roughness: 0.15,
+      transparent: true,
+      opacity: 0.65,
+    });
+
+    interface StaticBucket {
+      mat: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      geos: THREE.BufferGeometry[];
+      disposableInputs: THREE.BufferGeometry[];
+    }
+    const buckets = new Map<string, StaticBucket>();
+    const pushStaticPart = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+      rx = 0,
+      castShadow = false,
+      receiveShadow = false,
+      ownsGeo = true
+    ) => {
+      const key = `${mat.uuid}_${castShadow ? 1 : 0}_${receiveShadow ? 1 : 0}`;
+      let b = buckets.get(key);
+      if (!b) {
+        b = { mat, castShadow, receiveShadow, geos: [], disposableInputs: [] };
+        buckets.set(key, b);
+      }
+      _shopBatchEuler.set(rx, 0, 0);
+      _shopBatchQuat.setFromEuler(_shopBatchEuler);
+      _shopBatchPos.set(x, y, z);
+      _shopBatchMat4.compose(_shopBatchPos, _shopBatchQuat, _shopBatchScale);
+      const baked = geo.clone();
+      baked.applyMatrix4(_shopBatchMat4);
+      b.geos.push(baked);
+      b.disposableInputs.push(baked);
+      if (ownsGeo) geo.dispose();
+    };
 
     // 1. Counter (طاولة الكاشير والبيع) at x = 19.5 .. 22.2, z = 38.2
-    const counterBody = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.95, 0.72), woodMat);
-    counterBody.position.set(20.8, 0.475, 38.2);
-    counterBody.castShadow = true;
-    counterBody.receiveShadow = true;
-    this.group.add(counterBody);
-
-    const counterTop = new THREE.Mesh(
-      new THREE.BoxGeometry(2.7, 0.06, 0.78),
-      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35 })
-    );
-    counterTop.position.set(20.8, 0.97, 38.2);
-    this.group.add(counterTop);
+    pushStaticPart(new THREE.BoxGeometry(2.6, 0.95, 0.72), woodMat, 20.8, 0.475, 38.2, 0, true, true);
+    pushStaticPart(new THREE.BoxGeometry(2.7, 0.06, 0.78), counterTopMat, 20.8, 0.97, 38.2);
 
     this.physics.addStaticBox({
       id: 'shop_counter_col',
@@ -411,10 +569,7 @@ export class SouqShopBuilder {
 
     // 2. Large West Goods Shelf Unit (x = 17.64, clear of west wall)
     for (const sz of [36.5, 39.0, 41.0]) {
-      const shelfUnit = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.4, 2.2), woodMat);
-      shelfUnit.position.set(17.64, 1.2, sz);
-      shelfUnit.castShadow = true;
-      this.group.add(shelfUnit);
+      pushStaticPart(new THREE.BoxGeometry(0.55, 2.4, 2.2), woodMat, 17.64, 1.2, sz, 0, true, true);
 
       this.physics.addStaticBox({
         id: `shop_shelf_w_${sz}`,
@@ -426,23 +581,27 @@ export class SouqShopBuilder {
         maxZ: sz + 1.1,
       });
 
-      // Products on shelf: sacks of sugar, tea boxes, cooking oil cans
+      // Products on shelf: sacks of sugar, tea boxes, cooking oil cans (batched by color!)
       for (let lvl = 0; lvl < 3; lvl++) {
-        const prod = createShelfProductMesh(
-          lvl === 0 ? '#f59e0b' : lvl === 1 ? '#0284c7' : '#10b981',
-          lvl === 0 ? 'sack' : lvl === 1 ? 'box' : 'can'
+        const color = lvl === 0 ? '#f59e0b' : lvl === 1 ? '#0284c7' : '#10b981';
+        const type = lvl === 0 ? 'sack' : lvl === 1 ? 'box' : 'can';
+        pushStaticPart(
+          getSharedProductGeo(type),
+          getShopStdMat(color, 0.6),
+          17.88,
+          0.45 + lvl * 0.72,
+          sz - 0.4 + lvl * 0.3,
+          0,
+          false,
+          false,
+          false
         );
-        prod.position.set(17.88, 0.45 + lvl * 0.72, sz - 0.4 + lvl * 0.3);
-        this.group.add(prod);
       }
     }
 
     // 3. East Goods Shelf Unit (x = 26.16, clear of east wall)
     for (const sz of [36.5, 39.0, 41.0]) {
-      const shelfUnit = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.4, 2.2), woodMat);
-      shelfUnit.position.set(26.16, 1.2, sz);
-      shelfUnit.castShadow = true;
-      this.group.add(shelfUnit);
+      pushStaticPart(new THREE.BoxGeometry(0.55, 2.4, 2.2), woodMat, 26.16, 1.2, sz, 0, true, true);
 
       this.physics.addStaticBox({
         id: `shop_shelf_e_${sz}`,
@@ -456,12 +615,7 @@ export class SouqShopBuilder {
     }
 
     // Target empty shelf slot where player stocks items during Task 2
-    const emptyShelfSlot = new THREE.Mesh(
-      new THREE.BoxGeometry(0.65, 0.08, 1.4),
-      new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.5 })
-    );
-    emptyShelfSlot.position.set(25.4, 0.9, 38.0);
-    this.group.add(emptyShelfSlot);
+    pushStaticPart(new THREE.BoxGeometry(0.65, 0.08, 1.4), emptySlotMat, 25.4, 0.9, 38.0);
     this.physics.addStaticBox({
       id: 'shop_target_shelf_col',
       minX: 25.07,
@@ -486,28 +640,14 @@ export class SouqShopBuilder {
       const prod = createShelfProductMesh(r === 0 ? '#b45309' : r === 1 ? '#e11d48' : '#2563eb', 'box');
       prod.position.set(25.4, 0.96, 37.6 + r * 0.4);
       prod.visible = false;
-      this.group.add(prod);
+      this.interiorDynamicGroup.add(prod);
       this.shelfRestockedVisuals.push(prod);
     }
 
     // Cash Register on counter
-    const registerBody = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.28, 0.44),
-      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.35, metalness: 0.65 })
-    );
-    registerBody.position.set(21.4, 1.14, 38.2);
-    registerBody.castShadow = true;
-    this.group.add(registerBody);
+    pushStaticPart(new THREE.BoxGeometry(0.55, 0.28, 0.44), regBodyMat, 21.4, 1.14, 38.2, 0, true, false);
+    pushStaticPart(new THREE.BoxGeometry(0.32, 0.22, 0.04), regScreenMat, 21.4, 1.34, 38.16, -0.22);
 
-    const screen = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.22, 0.04),
-      new THREE.MeshStandardMaterial({ color: '#059669', emissive: '#10b981', emissiveIntensity: 0.5 })
-    );
-    screen.position.set(21.4, 1.34, 38.16);
-    screen.rotation.x = -0.22;
-    this.group.add(screen);
-
-    this.cashRegisterMesh = registerBody;
     this.interactions.register({
       id: 'shop_cash_register',
       type: 'shop_register',
@@ -518,24 +658,9 @@ export class SouqShopBuilder {
     });
 
     // Weighing Scale (ميزان البضائع) on west end of counter
-    const scaleGroup = new THREE.Group();
-    scaleGroup.position.set(20.0, 1.0, 38.2);
-    const scaleBase = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 0.34), metalMat);
-    scaleBase.position.y = 0.045;
-    scaleGroup.add(scaleBase);
-    const scalePan = new THREE.Mesh(
-      new THREE.BoxGeometry(0.3, 0.03, 0.28),
-      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.25, metalness: 0.85 })
-    );
-    scalePan.position.y = 0.11;
-    scaleGroup.add(scalePan);
-    const scaleDial = new THREE.Mesh(
-      new THREE.BoxGeometry(0.24, 0.12, 0.04),
-      new THREE.MeshStandardMaterial({ color: '#064e3b', emissive: '#10b981', emissiveIntensity: 0.35 })
-    );
-    scaleDial.position.set(0, 0.14, 0.18);
-    scaleGroup.add(scaleDial);
-    this.group.add(scaleGroup);
+    pushStaticPart(new THREE.BoxGeometry(0.36, 0.09, 0.34), metalMat, 20.0, 1.045, 38.2);
+    pushStaticPart(new THREE.BoxGeometry(0.3, 0.03, 0.28), scalePanMat, 20.0, 1.11, 38.2);
+    pushStaticPart(new THREE.BoxGeometry(0.24, 0.12, 0.04), scaleDialMat, 20.0, 1.14, 38.38);
 
     this.interactions.register({
       id: 'shop_counter_scale',
@@ -547,40 +672,27 @@ export class SouqShopBuilder {
     });
 
     // 2 Display Refrigerators (ثلاجات البقالة) along north-center wall (x=22.4, x=23.5, z=41.6)
-    const fridgeBodyMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.4 });
-    const fridgeGlassMat = new THREE.MeshStandardMaterial({
-      color: '#bae6fd',
-      emissive: '#38bdf8',
-      emissiveIntensity: 0.22,
-      roughness: 0.15,
-      transparent: true,
-      opacity: 0.65,
-    });
     for (const fx of [22.35, 23.45]) {
-      const fGroup = new THREE.Group();
-      fGroup.position.set(fx, 0.03, 41.65);
+      pushStaticPart(new THREE.BoxGeometry(0.92, 2.1, 0.72), fridgeBodyMat, fx, 1.08, 41.65, 0, true, false);
+      pushStaticPart(new THREE.BoxGeometry(0.76, 1.5, 0.04), fridgeGlassMat, fx, 1.15, 41.29);
 
-      const fBody = new THREE.Mesh(new THREE.BoxGeometry(0.92, 2.1, 0.72), fridgeBodyMat);
-      fBody.position.y = 1.05;
-      fBody.castShadow = true;
-      fGroup.add(fBody);
-
-      const fGlass = new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.5, 0.04), fridgeGlassMat);
-      fGlass.position.set(0, 1.12, -0.36);
-      fGroup.add(fGlass);
-
-      // Cold drink bottles visible inside fridge window
+      // Cold drink bottles visible inside fridge window (all 18 bottles batched by 3 color materials)
       for (let r = 0; r < 3; r++) {
+        const bMat = getShopStdMat(r === 0 ? '#dc2626' : r === 1 ? '#16a34a' : '#2563eb', 0.6);
         for (let c = -1; c <= 1; c++) {
-          const drink = createShelfProductMesh(
-            r === 0 ? '#dc2626' : r === 1 ? '#16a34a' : '#2563eb',
-            'bottle'
+          pushStaticPart(
+            SHARED_BOTTLE_GEO,
+            bMat,
+            fx + c * 0.2,
+            0.58 + r * 0.42,
+            41.43,
+            0,
+            false,
+            false,
+            false
           );
-          drink.position.set(c * 0.2, 0.55 + r * 0.42, -0.22);
-          fGroup.add(drink);
         }
       }
-      this.group.add(fGroup);
 
       this.physics.addStaticBox({
         id: `shop_fridge_col_${fx}`,
@@ -591,6 +703,19 @@ export class SouqShopBuilder {
         minZ: 41.25,
         maxZ: 42.1,
       });
+    }
+
+    // Flush batched interior static meshes
+    for (const b of buckets.values()) {
+      const mergedGeo = mergeShopGeos(b.disposableInputs, true);
+      const mesh = new THREE.Mesh(mergedGeo, b.mat);
+      mesh.castShadow = b.castShadow;
+      mesh.receiveShadow = b.receiveShadow;
+      freezeShopStatic(mesh);
+      this.interiorStaticGroup.add(mesh);
+      if (b.mat === regBodyMat) {
+        this.cashRegisterMesh = mesh;
+      }
     }
 
     this.interactions.register({
@@ -631,7 +756,7 @@ export class SouqShopBuilder {
     this.broomWorldMesh.add(bristles);
 
     this.broomWorldMesh.rotation.z = -0.15;
-    this.group.add(this.broomWorldMesh);
+    this.interiorDynamicGroup.add(this.broomWorldMesh);
 
     this.interactions.register({
       id: 'shop_broom_prop',
@@ -649,9 +774,9 @@ export class SouqShopBuilder {
       { id: 'dust_3', x: 21.4, z: 39.5 },
     ];
     for (const p of pileCoords) {
-      const d = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.35, 0.03, 10), dustMat);
+      const d = new THREE.Mesh(SHARED_DUST_GEO, dustMat);
       d.position.set(p.x, 0.045, p.z);
-      this.group.add(d);
+      this.interiorDynamicGroup.add(d);
       this.dustPiles.push({ ...p, mesh: d, swept: false });
 
       this.interactions.register({
@@ -667,11 +792,11 @@ export class SouqShopBuilder {
     // 2. Counter Cleaning Stain Spots on counter top
     const stainMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.9 });
     for (const sx of [-0.28, 0.14]) {
-      const stain = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.015, 10), stainMat);
+      const stain = new THREE.Mesh(SHARED_STAIN_GEO, stainMat);
       stain.position.set(20.7 + sx, 1.005, 38.2);
       this.counterStainGroup.add(stain);
     }
-    this.group.add(this.counterStainGroup);
+    this.interiorDynamicGroup.add(this.counterStainGroup);
 
     this.interactions.register({
       id: 'shop_counter_clean_spot',
@@ -692,15 +817,15 @@ export class SouqShopBuilder {
     for (const t of trashCoords) {
       const tg = new THREE.Group();
       tg.position.set(t.x, 0.03, t.z);
-      const bag = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), trashMat);
+      const bag = new THREE.Mesh(SHARED_TRASH_BAG_GEO, trashMat);
       bag.scale.set(1.1, 0.9, 1.0);
       bag.position.y = 0.18;
       bag.castShadow = true;
       tg.add(bag);
-      const knot = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.08, 7), tieMat);
+      const knot = new THREE.Mesh(SHARED_TRASH_KNOT_GEO, tieMat);
       knot.position.y = 0.36;
       tg.add(knot);
-      this.group.add(tg);
+      this.interiorDynamicGroup.add(tg);
       this.trashBags.push({ ...t, mesh: tg, collected: false });
 
       this.interactions.register({
@@ -722,7 +847,7 @@ export class SouqShopBuilder {
     for (const c of looseCoords) {
       const box = createShelfProductMesh(c.color, 'box');
       box.position.set(c.x, 0.03, c.z);
-      this.group.add(box);
+      this.interiorDynamicGroup.add(box);
       this.looseItems.push({ id: c.id, mesh: box, picked: false, x: c.x, z: c.z });
 
       this.interactions.register({
@@ -742,6 +867,7 @@ export class SouqShopBuilder {
     );
     pallet.position.set(18.6, 0.05, 33.0);
     pallet.receiveShadow = true;
+    freezeShopStatic(pallet);
     this.group.add(pallet);
     this.physics.addStaticBox({
       id: 'shop_pallet_col',
@@ -753,6 +879,8 @@ export class SouqShopBuilder {
       maxZ: 33.75,
     });
 
+    const crateBoxMat = getShopStdMat('#7c4a24', 0.85);
+    const crateStrapMat = getShopStdMat('#292524', 0.5);
     const crateCoords = [
       { x: 18.0, z: 33.0 },
       { x: 18.7, z: 33.0 },
@@ -761,17 +889,11 @@ export class SouqShopBuilder {
     for (let i = 0; i < crateCoords.length; i++) {
       const cg = new THREE.Group();
       cg.position.set(crateCoords[i].x, 0.095, crateCoords[i].z);
-      const crateBox = new THREE.Mesh(
-        new THREE.BoxGeometry(0.56, 0.46, 0.5),
-        new THREE.MeshStandardMaterial({ color: '#7c4a24', roughness: 0.85 })
-      );
+      const crateBox = new THREE.Mesh(SHARED_CRATE_BOX_GEO, crateBoxMat);
       crateBox.position.y = 0.23;
       crateBox.castShadow = true;
       cg.add(crateBox);
-      const strap = new THREE.Mesh(
-        new THREE.BoxGeometry(0.58, 0.07, 0.52),
-        new THREE.MeshStandardMaterial({ color: '#292524', roughness: 0.5 })
-      );
+      const strap = new THREE.Mesh(SHARED_CRATE_STRAP_GEO, crateStrapMat);
       strap.position.y = 0.23;
       cg.add(strap);
       this.group.add(cg);
@@ -780,7 +902,7 @@ export class SouqShopBuilder {
       const stocked = cg.clone();
       stocked.position.set(24.75, 0.05 + i * 0.48, 41.2);
       stocked.visible = false;
-      this.group.add(stocked);
+      this.interiorDynamicGroup.add(stocked);
       this.crateStockedMeshes.push(stocked);
     }
 
@@ -799,7 +921,8 @@ export class SouqShopBuilder {
       new THREE.MeshStandardMaterial({ color: '#ca8a04', roughness: 0.75 })
     );
     storagePad.position.set(24.75, 0.042, 41.2);
-    this.group.add(storagePad);
+    freezeShopStatic(storagePad);
+    this.interiorDynamicGroup.add(storagePad);
 
     this.interactions.register({
       id: 'shop_storage_drop',
@@ -1421,14 +1544,86 @@ export class SouqShopBuilder {
     }
   }
 
-  public update(delta: number, _elapsed: number, isNight: boolean): void {
+  private stepShopNpc(
+    rig: CharacterRig | null,
+    animator: AnimationStateMachine,
+    key: 'boss' | 'supplier' | 'customer' | 'collector',
+    npcX: number,
+    npcZ: number,
+    isTalking: boolean,
+    dt: number,
+    trackingPos?: THREE.Vector3
+  ): void {
+    if (!rig) return;
+    let distSq = 0;
+    if (trackingPos) {
+      const dx = npcX - trackingPos.x;
+      const dz = npcZ - trackingPos.z;
+      distSq = dx * dx + dz * dz;
+    }
+
+    this.npcAccumDt[key] += dt;
+    const stepStride = !trackingPos || distSq < 484 ? 1 : distSq < 3025 ? 2 : 4;
+    if (stepStride > 1 && this.npcTickCounter % stepStride !== 0) {
+      return;
+    }
+
+    const accum = this.npcAccumDt[key];
+    this.npcAccumDt[key] = 0;
+
+    animator.update(rig, Math.min(accum, 0.14), {
+      horizontalSpeed: 0,
+      verticalVelocity: 0,
+      isGrounded: true,
+      turnDeltaYaw: 0,
+      isCrouching: false,
+      isSitting: false,
+      isCarrying: false,
+      isTalking,
+      isInteracting: false,
+      transitionState: 'none',
+      standingUpTimer: 0,
+      lookPitch: 0,
+      skipFacial: Boolean(trackingPos && distSq > 324),
+    });
+  }
+
+  public update(
+    delta: number,
+    _elapsed: number,
+    isNight: boolean,
+    trackingPos?: THREE.Vector3
+  ): void {
     const dt = Math.min(delta, 0.05);
+    this.npcTickCounter = (this.npcTickCounter + 1) & 1023;
+
+    // Distance hysteresis culling for dense shop interior (hidden behind solid walls when >48m away)
+    if (trackingPos) {
+      const dx = trackingPos.x - SOUQ_SHOP_BOUNDS.centerX;
+      const dz = trackingPos.z - SOUQ_SHOP_BOUNDS.centerZ;
+      const distSq = dx * dx + dz * dz;
+      if (this.interiorVisible && distSq > 48 * 48) {
+        this.interiorVisible = false;
+        this.interiorStaticGroup.visible = false;
+        this.interiorDynamicGroup.visible = false;
+      } else if (!this.interiorVisible && distSq < 43 * 43) {
+        this.interiorVisible = true;
+        this.interiorStaticGroup.visible = true;
+        this.interiorDynamicGroup.visible = true;
+      }
+    } else if (!this.interiorVisible) {
+      this.interiorVisible = true;
+      this.interiorStaticGroup.visible = true;
+      this.interiorDynamicGroup.visible = true;
+    }
 
     // Double entrance door smooth swing
     const targetDoorAngle = this.doorOpen ? Math.PI * 0.48 : 0;
-    this.doorAngle = THREE.MathUtils.damp(this.doorAngle, targetDoorAngle, 8.5, dt);
-    this.doorPivotL.rotation.y = this.doorAngle;
-    this.doorPivotR.rotation.y = -this.doorAngle;
+    if (Math.abs(targetDoorAngle - this.doorAngle) > 0.0005) {
+      this.doorAngle = THREE.MathUtils.damp(this.doorAngle, targetDoorAngle, 8.5, dt);
+      this.doorPivotL.rotation.y = this.doorAngle;
+      this.doorPivotR.rotation.y = -this.doorAngle;
+    }
 
     // Interior lighting controlled cleanly by shop wall switch
     if (this.interiorLight) {
@@ -1436,76 +1631,77 @@ export class SouqShopBuilder {
     }
     this.bulbMat.emissiveIntensity = !this.lightsOn ? 0 : isNight ? 1.35 : 0.75;
 
-    // Boss Babiker idle / breathing
-    if (this.bossRig) {
-      this.bossAnimator.update(this.bossRig, dt, {
-        horizontalSpeed: 0,
-        verticalVelocity: 0,
-        isGrounded: true,
-        turnDeltaYaw: 0,
-        isCrouching: false,
-        isSitting: false,
-        isCarrying: false,
-        isTalking: false,
-        isInteracting: false,
-        transitionState: 'none',
-        standingUpTimer: 0,
-        lookPitch: 0,
-      });
+    const { bossPos, supplierPos, customerCounterPos, debtCollectorPos } = SOUQ_SHOP_BOUNDS;
+    if (this.bossSpeechSprite) {
+      if (trackingPos) {
+        const bdx = bossPos.x - trackingPos.x;
+        const bdz = bossPos.z - trackingPos.z;
+        this.bossSpeechSprite.visible = bdx * bdx + bdz * bdz <= 196;
+      } else {
+        this.bossSpeechSprite.visible = true;
+      }
     }
 
-    // Supplier idle / breathing
-    if (this.supplierRig) {
-      this.supplierAnimator.update(this.supplierRig, dt, {
-        horizontalSpeed: 0,
-        verticalVelocity: 0,
-        isGrounded: true,
-        turnDeltaYaw: 0,
-        isCrouching: false,
-        isSitting: false,
-        isCarrying: false,
-        isTalking: false,
-        isInteracting: false,
-        transitionState: 'none',
-        standingUpTimer: 0,
-        lookPitch: 0,
-      });
+    // Shop NPCs (kept alive while throttling far CPU skinning/bone work)
+    if (this.interiorVisible || !trackingPos) {
+      this.stepShopNpc(
+        this.bossRig,
+        this.bossAnimator,
+        'boss',
+        bossPos.x,
+        bossPos.z,
+        false,
+        dt,
+        trackingPos
+      );
+      if (this.customerWaiting) {
+        this.stepShopNpc(
+          this.customerRig,
+          this.customerAnimator,
+          'customer',
+          customerCounterPos.x,
+          customerCounterPos.z,
+          true,
+          dt,
+          trackingPos
+        );
+      }
     }
+    this.stepShopNpc(
+      this.supplierRig,
+      this.supplierAnimator,
+      'supplier',
+      supplierPos.x,
+      supplierPos.z,
+      false,
+      dt,
+      trackingPos
+    );
+    this.stepShopNpc(
+      this.collectorRig,
+      this.collectorAnimator,
+      'collector',
+      debtCollectorPos.x,
+      debtCollectorPos.z,
+      false,
+      dt,
+      trackingPos
+    );
+  }
 
-    // Customer idle / talking (Part 3)
-    if (this.customerRig && this.customerWaiting) {
-      this.customerAnimator.update(this.customerRig, dt, {
-        horizontalSpeed: 0,
-        verticalVelocity: 0,
-        isGrounded: true,
-        turnDeltaYaw: 0,
-        isCrouching: false,
-        isSitting: false,
-        isCarrying: false,
-        isTalking: true,
-        isInteracting: false,
-        transitionState: 'none',
-        standingUpTimer: 0,
-        lookPitch: 0,
-      });
-    }
-
-    // Debt collector stance
-    if (this.collectorRig) {
-      this.collectorAnimator.update(this.collectorRig, dt, {
-        horizontalSpeed: 0,
-        verticalVelocity: 0,
-        isGrounded: true,
-        turnDeltaYaw: 0,
-        isCrouching: false,
-        isSitting: false,
-        isCarrying: false,
-        isTalking: false,
-        isInteracting: false,
-        transitionState: 'none',
-        standingUpTimer: 0,
-        lookPitch: 0,
-      });
+  public dispose(): void {
+    this.bossRig?.dispose?.();
+    this.bossRig = null;
+    this.supplierRig?.dispose?.();
+    this.supplierRig = null;
+    this.customerRig?.dispose?.();
+    this.customerRig = null;
+    this.collectorRig?.dispose?.();
+    this.collectorRig = null;
+    if (this.bossSpeechSprite) {
+      const mat = this.bossSpeechSprite.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
     }
   }
 }

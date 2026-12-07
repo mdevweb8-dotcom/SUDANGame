@@ -149,7 +149,10 @@ interface GameStoreState {
   openCharacterSwitchScreen: (position?: { x: number; y: number; z: number; yaw: number }) => void;
   updateActivePlayer: (updater: (prev: PlayerData) => PlayerData) => void;
   updateSettings: (partial: Partial<PlayerSettings>) => void;
-  saveCurrentProgress: (position?: { x: number; y: number; z: number; yaw: number }) => void;
+  saveCurrentProgress: (
+    position?: { x: number; y: number; z: number; yaw: number },
+    options?: { skipBackup?: boolean; skipPolyWrite?: boolean }
+  ) => void;
   reloadFromStorage: () => void;
 
   // Vehicle Ownership & Inventory Actions
@@ -731,11 +734,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
   },
 
-  saveCurrentProgress: (position) => {
+  saveCurrentProgress: (position, options) => {
     const current = get().activePlayer;
     if (!current) {
       const myChar = get().mySudanCharacter;
-      if (myChar) SaveSystem.saveMySudanCharacter(myChar);
+      if (myChar && !options?.skipPolyWrite) SaveSystem.saveMySudanCharacter(myChar);
       return;
     }
     const updated: PlayerData = {
@@ -757,10 +760,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       },
       settings: get().globalSettings,
     };
-    if (updated.character?.poly) {
+    if (updated.character?.poly && !options?.skipPolyWrite) {
       SaveSystem.saveMySudanCharacter(updated.character.poly);
     }
-    SaveSystem.savePlayer(updated);
+    SaveSystem.savePlayer(updated, { skipBackup: options?.skipBackup });
     set({
       activePlayer: updated,
       characters: get().characters.map((c) => (c.playerId === updated.playerId ? updated : c)),

@@ -104,50 +104,103 @@ export interface HumanoidBuildOptions {
   maxAnisotropy?: number;
 }
 
-function buildHeadSculptedAccents(
-  skinMat: THREE.MeshStandardMaterial,
-  hairMat: THREE.MeshStandardMaterial,
-  skeleton: THREE.Skeleton,
-  mustacheStyle: PolyMustacheOption
-): {
-  noseAndEarsMesh: THREE.SkinnedMesh;
-  facialHairMesh: THREE.SkinnedMesh | null;
-} {
-  const cy = CANONICAL_LANDMARKS.headCenterY;
-  const r = CANONICAL_LANDMARKS.headRadius;
-  const skinAccents: THREE.BufferGeometry[] = [];
+const SHARED_HUMANOID_BOUNDING_SPHERE = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.85);
+const cachedSkinnedHeadGeo = new Map<string, THREE.BufferGeometry>();
+let cachedNoseAndEarsGeo: THREE.BufferGeometry | null = null;
+const cachedFacialHairGeo = new Map<PolyMustacheOption, THREE.BufferGeometry>();
+let cachedWorkApronGeo: THREE.BufferGeometry | null = null;
 
-  // 3D sculpted nose bridge & tip (smooth Capsule + Cone blend) so side profile has real depth
-  const noseBridge = new THREE.CapsuleGeometry(0.011, 0.032, 4, 8);
-  noseBridge.rotateX(-0.28);
-  noseBridge.translate(0, cy - 0.008, r * 0.94);
-  skinAccents.push(noseBridge);
+// Shared removable prop assets (never disposed per character instance)
+let sharedPropAssets: {
+  glassFrameMat: THREE.MeshStandardMaterial;
+  glassLensMat: THREE.MeshStandardMaterial;
+  glassLensGeo: THREE.BoxGeometry;
+  glassBridgeGeo: THREE.BoxGeometry;
+  bagMat: THREE.MeshStandardMaterial;
+  bagTrimMat: THREE.MeshStandardMaterial;
+  bagGeo: THREE.BoxGeometry;
+  bagPocketGeo: THREE.BoxGeometry;
+  crateMat: THREE.MeshStandardMaterial;
+  crateGeo: THREE.BoxGeometry;
+} | null = null;
 
-  const noseTip = new THREE.SphereGeometry(0.014, 10, 8);
-  noseTip.scale(1.05, 0.82, 1.0);
-  noseTip.translate(0, cy - 0.024, r * 1.01);
-  skinAccents.push(noseTip);
-
-  // Sculpted Ears (left & right)
-  for (const side of [1, -1]) {
-    const ear = new THREE.SphereGeometry(0.024, 10, 8);
-    ear.scale(0.36, 1.18, 0.65);
-    ear.rotateY(side * 0.18);
-    ear.translate(side * r * 0.91, cy - 0.005, -0.006);
-    skinAccents.push(ear);
+function getSharedPropAssets() {
+  if (!sharedPropAssets) {
+    sharedPropAssets = {
+      glassFrameMat: new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.3, metalness: 0.55 }),
+      glassLensMat: new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.15, metalness: 0.35 }),
+      glassLensGeo: new THREE.BoxGeometry(0.042, 0.022, 0.01),
+      glassBridgeGeo: new THREE.BoxGeometry(0.024, 0.006, 0.008),
+      bagMat: new THREE.MeshStandardMaterial({ color: '#3b4232', roughness: 0.78 }),
+      bagTrimMat: new THREE.MeshStandardMaterial({ color: '#c88a36', roughness: 0.45 }),
+      bagGeo: new THREE.BoxGeometry(0.25, 0.34, 0.13),
+      bagPocketGeo: new THREE.BoxGeometry(0.19, 0.15, 0.05),
+      crateMat: new THREE.MeshStandardMaterial({ color: '#c28d53', roughness: 0.85 }),
+      crateGeo: new THREE.BoxGeometry(0.42, 0.30, 0.32),
+    };
   }
+  return sharedPropAssets;
+}
 
-  const noseAndEarsGeo = mergeCompatibleGeometries(skinAccents);
-  applyAnatomicalSkinWeights(noseAndEarsGeo, 'head');
+function getCachedSkinnedHeadGeo(faceFeatures: FaceFeatureSliders): THREE.BufferGeometry {
+  const jawScale = THREE.MathUtils.clamp(faceFeatures?.jawWidth ?? 1.0, 0.85, 1.2);
+  const key = jawScale.toFixed(2);
+  let geo = cachedSkinnedHeadGeo.get(key);
+  if (!geo) {
+    geo = buildSculptedHeadGeometry(CANONICAL_LANDMARKS.headRadius, faceFeatures);
+    geo.translate(0, CANONICAL_LANDMARKS.headCenterY, 0);
+    applyAnatomicalSkinWeights(geo, 'head');
+    geo.computeBoundingBox();
+    geo.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE.clone();
+    geo.userData.__sharedCached = true;
+    cachedSkinnedHeadGeo.set(key, geo);
+  }
+  return geo;
+}
 
-  const noseAndEarsMesh = new THREE.SkinnedMesh(noseAndEarsGeo, skinMat);
-  noseAndEarsMesh.name = 'HeadFeatures3D';
-  noseAndEarsMesh.castShadow = true;
-  noseAndEarsMesh.frustumCulled = false;
-  noseAndEarsMesh.bind(skeleton, new THREE.Matrix4());
+function getCachedNoseAndEarsGeo(): THREE.BufferGeometry {
+  if (!cachedNoseAndEarsGeo) {
+    const cy = CANONICAL_LANDMARKS.headCenterY;
+    const r = CANONICAL_LANDMARKS.headRadius;
+    const skinAccents: THREE.BufferGeometry[] = [];
 
-  let facialHairMesh: THREE.SkinnedMesh | null = null;
-  if (mustacheStyle === 'شنب خفيف' || mustacheStyle === 'شنب تقيل' || mustacheStyle === 'لحية') {
+    const noseBridge = new THREE.CapsuleGeometry(0.011, 0.032, 4, 8);
+    noseBridge.rotateX(-0.28);
+    noseBridge.translate(0, cy - 0.008, r * 0.94);
+    skinAccents.push(noseBridge);
+
+    const noseTip = new THREE.SphereGeometry(0.014, 10, 8);
+    noseTip.scale(1.05, 0.82, 1.0);
+    noseTip.translate(0, cy - 0.024, r * 1.01);
+    skinAccents.push(noseTip);
+
+    for (const side of [1, -1]) {
+      const ear = new THREE.SphereGeometry(0.024, 10, 8);
+      ear.scale(0.36, 1.18, 0.65);
+      ear.rotateY(side * 0.18);
+      ear.translate(side * r * 0.91, cy - 0.005, -0.006);
+      skinAccents.push(ear);
+    }
+
+    const merged = mergeCompatibleGeometries(skinAccents);
+    skinAccents.forEach((p) => p.dispose());
+    applyAnatomicalSkinWeights(merged, 'head');
+    merged.computeBoundingBox();
+    merged.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE.clone();
+    merged.userData.__sharedCached = true;
+    cachedNoseAndEarsGeo = merged;
+  }
+  return cachedNoseAndEarsGeo;
+}
+
+function getCachedFacialHairGeo(mustacheStyle: PolyMustacheOption): THREE.BufferGeometry | null {
+  if (mustacheStyle !== 'شنب خفيف' && mustacheStyle !== 'شنب تقيل' && mustacheStyle !== 'لحية') {
+    return null;
+  }
+  let fhGeo = cachedFacialHairGeo.get(mustacheStyle);
+  if (!fhGeo) {
+    const cy = CANONICAL_LANDMARKS.headCenterY;
+    const r = CANONICAL_LANDMARKS.headRadius;
     const fhParts: THREE.BufferGeometry[] = [];
     const thickness = mustacheStyle === 'شنب خفيف' ? 0.0065 : 0.0095;
     const stache = new THREE.CapsuleGeometry(thickness, 0.042, 4, 8);
@@ -162,12 +215,63 @@ function buildHeadSculptedAccents(
       fhParts.push(chinBeard);
     }
 
-    const fhGeo = mergeCompatibleGeometries(fhParts);
+    fhGeo = mergeCompatibleGeometries(fhParts);
+    fhParts.forEach((p) => p.dispose());
     applyAnatomicalSkinWeights(fhGeo, 'head');
+    fhGeo.computeBoundingBox();
+    fhGeo.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE.clone();
+    fhGeo.userData.__sharedCached = true;
+    cachedFacialHairGeo.set(mustacheStyle, fhGeo);
+  }
+  return fhGeo;
+}
+
+function getCachedWorkApronGeo(): THREE.BufferGeometry {
+  if (!cachedWorkApronGeo) {
+    const apronGeo = new THREE.CylinderGeometry(
+      0.185,
+      0.205,
+      0.5,
+      14,
+      1,
+      false,
+      -Math.PI * 0.42,
+      Math.PI * 0.84
+    );
+    apronGeo.translate(0, 1.15, 0.02);
+    applyAnatomicalSkinWeights(apronGeo, 'torso_neck');
+    apronGeo.computeBoundingBox();
+    apronGeo.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE.clone();
+    apronGeo.userData.__sharedCached = true;
+    cachedWorkApronGeo = apronGeo;
+  }
+  return cachedWorkApronGeo;
+}
+
+function buildHeadSculptedAccents(
+  skinMat: THREE.MeshStandardMaterial,
+  hairMat: THREE.MeshStandardMaterial,
+  skeleton: THREE.Skeleton,
+  mustacheStyle: PolyMustacheOption
+): {
+  noseAndEarsMesh: THREE.SkinnedMesh;
+  facialHairMesh: THREE.SkinnedMesh | null;
+} {
+  const noseAndEarsMesh = new THREE.SkinnedMesh(getCachedNoseAndEarsGeo(), skinMat);
+  noseAndEarsMesh.name = 'HeadFeatures3D';
+  noseAndEarsMesh.castShadow = false;
+  noseAndEarsMesh.frustumCulled = true;
+  noseAndEarsMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
+  noseAndEarsMesh.bind(skeleton, new THREE.Matrix4());
+
+  let facialHairMesh: THREE.SkinnedMesh | null = null;
+  const fhGeo = getCachedFacialHairGeo(mustacheStyle);
+  if (fhGeo) {
     facialHairMesh = new THREE.SkinnedMesh(fhGeo, hairMat);
     facialHairMesh.name = 'FacialHair3D';
-    facialHairMesh.castShadow = true;
-    facialHairMesh.frustumCulled = false;
+    facialHairMesh.castShadow = false;
+    facialHairMesh.frustumCulled = true;
+    facialHairMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
     facialHairMesh.bind(skeleton, new THREE.Matrix4());
   }
 
@@ -335,7 +439,9 @@ export function buildSmoothProceduralHumanoid(
   const disposeMesh = (m: THREE.SkinnedMesh | null) => {
     if (!m) return;
     skinnedGroup.remove(m);
-    m.geometry.dispose();
+    if (!m.geometry.userData.__sharedCached) {
+      m.geometry.dispose();
+    }
   };
 
   const rebuildCharacterMeshes = () => {
@@ -386,19 +492,19 @@ export function buildSmoothProceduralHumanoid(
     bodyMesh.name = 'AnatomicalBodySkin';
     bodyMesh.castShadow = true;
     bodyMesh.receiveShadow = true;
-    bodyMesh.frustumCulled = false;
+    bodyMesh.frustumCulled = true;
+    bodyMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
     bodyMesh.bind(skeleton, bindMat);
     skinnedGroup.add(bodyMesh);
 
     // 3. Sculpted Head with Morph Targets & CanvasTexture Face
-    const headGeo = buildSculptedHeadGeometry(CANONICAL_LANDMARKS.headRadius, currentFaceFeatures);
-    headGeo.translate(0, CANONICAL_LANDMARKS.headCenterY, 0);
-    applyAnatomicalSkinWeights(headGeo, 'head');
+    const headGeo = getCachedSkinnedHeadGeo(currentFaceFeatures);
     headMesh = new THREE.SkinnedMesh(headGeo, headMat);
     headMesh.name = 'SculptedHead';
     headMesh.castShadow = true;
     headMesh.receiveShadow = true;
-    headMesh.frustumCulled = false;
+    headMesh.frustumCulled = true;
+    headMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
     headMesh.updateMorphTargets();
     headMesh.bind(skeleton, bindMat);
     skinnedGroup.add(headMesh);
@@ -415,7 +521,8 @@ export function buildSmoothProceduralHumanoid(
       topMesh.name = 'ClothingTop';
       topMesh.castShadow = true;
       topMesh.receiveShadow = true;
-      topMesh.frustumCulled = false;
+      topMesh.frustumCulled = true;
+      topMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
       topMesh.bind(skeleton, bindMat);
       skinnedGroup.add(topMesh);
     }
@@ -425,7 +532,8 @@ export function buildSmoothProceduralHumanoid(
       bottomMesh.name = 'ClothingBottom';
       bottomMesh.castShadow = true;
       bottomMesh.receiveShadow = true;
-      bottomMesh.frustumCulled = false;
+      bottomMesh.frustumCulled = true;
+      bottomMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
       bottomMesh.bind(skeleton, bindMat);
       skinnedGroup.add(bottomMesh);
     }
@@ -435,7 +543,8 @@ export function buildSmoothProceduralHumanoid(
       shoesMesh.name = 'Footwear';
       shoesMesh.castShadow = true;
       shoesMesh.receiveShadow = true;
-      shoesMesh.frustumCulled = false;
+      shoesMesh.frustumCulled = true;
+      shoesMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
       shoesMesh.bind(skeleton, bindMat);
       skinnedGroup.add(shoesMesh);
     }
@@ -444,7 +553,8 @@ export function buildSmoothProceduralHumanoid(
       accentMesh = new THREE.SkinnedMesh(clothing.accentGeometry, accentMat);
       accentMesh.name = 'ClothingAccents';
       accentMesh.castShadow = true;
-      accentMesh.frustumCulled = false;
+      accentMesh.frustumCulled = true;
+      accentMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
       accentMesh.bind(skeleton, bindMat);
       skinnedGroup.add(accentMesh);
     } else {
@@ -463,7 +573,8 @@ export function buildSmoothProceduralHumanoid(
       hairMesh = new THREE.SkinnedMesh(hw.hairGeo, hairMat);
       hairMesh.name = 'HairMesh';
       hairMesh.castShadow = true;
-      hairMesh.frustumCulled = false;
+      hairMesh.frustumCulled = true;
+      hairMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
       hairMesh.bind(skeleton, bindMat);
       skinnedGroup.add(hairMesh);
     } else {
@@ -481,7 +592,8 @@ export function buildSmoothProceduralHumanoid(
       headwearMesh = new THREE.SkinnedMesh(hw.headwearGeo, headwearMat);
       headwearMesh.name = 'HeadwearMesh';
       headwearMesh.castShadow = true;
-      headwearMesh.frustumCulled = false;
+      headwearMesh.frustumCulled = true;
+      headwearMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
       headwearMesh.bind(skeleton, bindMat);
       skinnedGroup.add(headwearMesh);
     } else {
@@ -491,7 +603,8 @@ export function buildSmoothProceduralHumanoid(
     if (hw.headwearBandGeo) {
       headwearBandMesh = new THREE.SkinnedMesh(hw.headwearBandGeo, headwearBandMat);
       headwearBandMesh.name = 'HeadwearBandMesh';
-      headwearBandMesh.frustumCulled = false;
+      headwearBandMesh.frustumCulled = true;
+      headwearBandMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
       headwearBandMesh.bind(skeleton, bindMat);
       skinnedGroup.add(headwearBandMesh);
     } else {
@@ -500,12 +613,10 @@ export function buildSmoothProceduralHumanoid(
 
     // 6. Optional work apron overlay (lazy-created only when visible)
     if (apronMat.visible) {
-      const apronGeo = new THREE.CylinderGeometry(0.185, 0.205, 0.5, 14, 1, false, -Math.PI * 0.42, Math.PI * 0.84);
-      apronGeo.translate(0, 1.15, 0.02);
-      applyAnatomicalSkinWeights(apronGeo, 'torso_neck');
-      workApronMesh = new THREE.SkinnedMesh(apronGeo, apronMat);
+      workApronMesh = new THREE.SkinnedMesh(getCachedWorkApronGeo(), apronMat);
       workApronMesh.name = 'WorkApronOverlay';
-      workApronMesh.frustumCulled = false;
+      workApronMesh.frustumCulled = true;
+      workApronMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
       workApronMesh.bind(skeleton, bindMat);
       skinnedGroup.add(workApronMesh);
     } else {
@@ -536,17 +647,17 @@ export function buildSmoothProceduralHumanoid(
   rightHandAnchor.position.set(0, -0.04, 0);
   bones.rightHand.add(rightHandAnchor);
 
+  const propAssets = getSharedPropAssets();
+
   // Removable gear props attached cleanly to bone anchors
   const gearGlassesGroup = new THREE.Group();
   gearGlassesGroup.name = '__Gear_glasses__';
-  const glassFrameMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.3, metalness: 0.55 });
-  const glassLensMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.15, metalness: 0.35 });
   for (const side of [-1, 1]) {
-    const lens = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.022, 0.01), glassLensMat);
+    const lens = new THREE.Mesh(propAssets.glassLensGeo, propAssets.glassLensMat);
     lens.position.set(side * 0.032, 0.015, 0.112);
     gearGlassesGroup.add(lens);
   }
-  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.006, 0.008), glassFrameMat);
+  const bridge = new THREE.Mesh(propAssets.glassBridgeGeo, propAssets.glassFrameMat);
   bridge.position.set(0, 0.018, 0.112);
   gearGlassesGroup.add(bridge);
   gearGlassesGroup.visible = Boolean(opts.equippedGear?.glasses);
@@ -554,12 +665,10 @@ export function buildSmoothProceduralHumanoid(
 
   const gearBackpackGroup = new THREE.Group();
   gearBackpackGroup.name = '__Gear_backpack__';
-  const bagMat = new THREE.MeshStandardMaterial({ color: '#3b4232', roughness: 0.78 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: '#c88a36', roughness: 0.45 });
-  const mainBag = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.34, 0.13), bagMat);
+  const mainBag = new THREE.Mesh(propAssets.bagGeo, propAssets.bagMat);
   mainBag.castShadow = true;
   gearBackpackGroup.add(mainBag);
-  const bagPocket = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.15, 0.05), trimMat);
+  const bagPocket = new THREE.Mesh(propAssets.bagPocketGeo, propAssets.bagTrimMat);
   bagPocket.position.set(0, -0.05, -0.08);
   gearBackpackGroup.add(bagPocket);
   gearBackpackGroup.visible = Boolean(opts.equippedGear?.backpack);
@@ -568,10 +677,7 @@ export function buildSmoothProceduralHumanoid(
   // Carried delivery crate anchor
   const carriedCrateMesh = new THREE.Group();
   carriedCrateMesh.name = 'CarriedCrate';
-  const crateBox = new THREE.Mesh(
-    new THREE.BoxGeometry(0.42, 0.30, 0.32),
-    new THREE.MeshStandardMaterial({ color: '#c28d53', roughness: 0.85 })
-  );
+  const crateBox = new THREE.Mesh(propAssets.crateGeo, propAssets.crateMat);
   crateBox.castShadow = true;
   carriedCrateMesh.add(crateBox);
   carriedCrateMesh.position.set(0, -0.02, 0.32);
@@ -807,12 +913,10 @@ export function buildSmoothProceduralHumanoid(
   const setWorkApronVisible = (visible: boolean) => {
     apronMat.visible = visible;
     if (visible && !workApronMesh) {
-      const apronGeo = new THREE.CylinderGeometry(0.185, 0.205, 0.5, 14, 1, false, -Math.PI * 0.42, Math.PI * 0.84);
-      apronGeo.translate(0, 1.15, 0.02);
-      applyAnatomicalSkinWeights(apronGeo, 'torso_neck');
-      workApronMesh = new THREE.SkinnedMesh(apronGeo, apronMat);
+      workApronMesh = new THREE.SkinnedMesh(getCachedWorkApronGeo(), apronMat);
       workApronMesh.name = 'WorkApronOverlay';
-      workApronMesh.frustumCulled = false;
+      workApronMesh.frustumCulled = true;
+      workApronMesh.boundingSphere = SHARED_HUMANOID_BOUNDING_SPHERE;
       workApronMesh.bind(skeleton, new THREE.Matrix4());
       skinnedGroup.add(workApronMesh);
     }
@@ -846,12 +950,6 @@ export function buildSmoothProceduralHumanoid(
     headwearMat.dispose();
     headwearBandMat.dispose();
     apronMat.dispose();
-    glassFrameMat.dispose();
-    glassLensMat.dispose();
-    bagMat.dispose();
-    trimMat.dispose();
-    (crateBox.material as THREE.Material).dispose();
-    crateBox.geometry.dispose();
     (contactShadow.material as THREE.Material).dispose();
     contactShadow.geometry.dispose();
   };

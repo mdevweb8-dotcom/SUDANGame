@@ -12,6 +12,8 @@ import { HOUSE_ROUTINE_CONFIG } from '../../data/economyCatalog';
 import { SouqShopBuilder, SOUQ_SHOP_BOUNDS } from './SouqShopBuilder';
 import { CharacterBuilder } from '../character/CharacterBuilder';
 
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
 function freezeStaticObject(obj: THREE.Object3D): void {
   obj.matrixAutoUpdate = false;
   obj.updateMatrix();
@@ -19,6 +21,29 @@ function freezeStaticObject(obj: THREE.Object3D): void {
 
 function freezeSubtree(root: THREE.Object3D): void {
   root.traverse((obj) => freezeStaticObject(obj));
+}
+
+function mergeStaticWorldGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const normalized = geos.map((g) => {
+    const clean = g.index ? g.toNonIndexed() : g.clone();
+    if (!clean.attributes.normal) clean.computeVertexNormals();
+    if (!clean.attributes.uv) {
+      const c = clean.attributes.position.count;
+      clean.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(c * 2), 2));
+    }
+    for (const k of Object.keys(clean.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') {
+        clean.deleteAttribute(k);
+      }
+    }
+    return clean;
+  });
+  const merged = BufferGeometryUtils.mergeGeometries(normalized, false);
+  normalized.forEach((g) => g.dispose());
+  geos.forEach((g) => g.dispose());
+  if (!merged) return new THREE.BoxGeometry(0.1, 0.1, 0.1);
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 export class WorldSystem {
@@ -521,29 +546,32 @@ export class WorldSystem {
     const ironMat = new THREE.MeshStandardMaterial({ color: '#24272b', roughness: 0.45, metalness: 0.75 });
 
     const benchPositions = [-24, -10, 4, 18];
+    const seatGeo = new THREE.BoxGeometry(2.2, 0.1, 0.6);
+    seatGeo.translate(0, 0.48, 0);
+    const backGeo = new THREE.BoxGeometry(2.2, 0.45, 0.08);
+    backGeo.rotateX(0.12);
+    backGeo.translate(0, 0.82, 0.25);
+    const benchWoodGeo = mergeStaticWorldGeos([seatGeo, backGeo]);
+
+    const legLGeo = new THREE.BoxGeometry(0.1, 0.48, 0.54);
+    legLGeo.translate(-0.9, 0.24, 0);
+    const legRGeo = new THREE.BoxGeometry(0.1, 0.48, 0.54);
+    legRGeo.translate(0.9, 0.24, 0);
+    const benchIronGeo = mergeStaticWorldGeos([legLGeo, legRGeo]);
+
+    const benchWoodInst = new THREE.InstancedMesh(benchWoodGeo, woodMat, benchPositions.length);
+    benchWoodInst.castShadow = true;
+    const benchIronInst = new THREE.InstancedMesh(benchIronGeo, ironMat, benchPositions.length);
+    const propDummy = new THREE.Object3D();
+
     benchPositions.forEach((bx, idx) => {
-      const bench = new THREE.Group();
-      bench.position.set(bx, 0, -23.6);
+      propDummy.position.set(bx, 0, -23.6);
+      propDummy.rotation.set(0, 0, 0);
+      propDummy.scale.set(1, 1, 1);
+      propDummy.updateMatrix();
+      benchWoodInst.setMatrixAt(idx, propDummy.matrix);
+      benchIronInst.setMatrixAt(idx, propDummy.matrix);
 
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.1, 0.6), woodMat);
-      seat.position.y = 0.48;
-      seat.castShadow = true;
-      bench.add(seat);
-
-      const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.45, 0.08), woodMat);
-      back.position.set(0, 0.82, 0.25);
-      back.rotation.x = 0.12;
-      back.castShadow = true;
-      bench.add(back);
-
-      for (const lx of [-0.9, 0.9]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.48, 0.54), ironMat);
-        leg.position.set(lx, 0.24, 0);
-        bench.add(leg);
-      }
-
-      freezeSubtree(bench);
-      this.group.add(bench);
       this.physics.addStaticBox(
         {
           id: `bench_${idx}`,
@@ -568,6 +596,14 @@ export class WorldSystem {
         seatYaw: Math.PI,
       });
     });
+    benchWoodInst.instanceMatrix.needsUpdate = true;
+    benchIronInst.instanceMatrix.needsUpdate = true;
+    benchWoodInst.computeBoundingSphere();
+    benchIronInst.computeBoundingSphere();
+    freezeStaticObject(benchWoodInst);
+    freezeStaticObject(benchIronInst);
+    this.group.add(benchWoodInst);
+    this.group.add(benchIronInst);
 
     const lampGlowMat = new THREE.MeshStandardMaterial({
       color: '#ffefc4',
@@ -575,23 +611,29 @@ export class WorldSystem {
       emissiveIntensity: 0.65,
       roughness: 0.2,
     });
-    for (let lx = -48; lx <= 48; lx += 16) {
-      const lamp = new THREE.Group();
-      lamp.position.set(lx, 0, -15.2);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.13, 4.6, 8), ironMat);
-      pole.position.y = 2.3;
-      pole.castShadow = true;
-      lamp.add(pole);
+    const lampXs: number[] = [];
+    for (let lx = -48; lx <= 48; lx += 16) lampXs.push(lx);
 
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 1.0), ironMat);
-      arm.position.set(0, 4.5, 0.4);
-      lamp.add(arm);
+    const lampPoleGeo = new THREE.CylinderGeometry(0.08, 0.13, 4.6, 8);
+    lampPoleGeo.translate(0, 2.3, 0);
+    const lampArmGeo = new THREE.BoxGeometry(0.1, 0.1, 1.0);
+    lampArmGeo.translate(0, 4.5, 0.4);
+    const lampMetalGeo = mergeStaticWorldGeos([lampPoleGeo, lampArmGeo]);
 
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), lampGlowMat);
-      bulb.position.set(0, 4.38, 0.85);
-      lamp.add(bulb);
-      freezeSubtree(lamp);
-      this.group.add(lamp);
+    const lampBulbGeo = new THREE.SphereGeometry(0.2, 10, 8);
+    lampBulbGeo.translate(0, 4.38, 0.85);
+
+    const lampMetalInst = new THREE.InstancedMesh(lampMetalGeo, ironMat, lampXs.length);
+    lampMetalInst.castShadow = true;
+    const lampBulbInst = new THREE.InstancedMesh(lampBulbGeo, lampGlowMat, lampXs.length);
+
+    lampXs.forEach((lx, idx) => {
+      propDummy.position.set(lx, 0, -15.2);
+      propDummy.rotation.set(0, 0, 0);
+      propDummy.scale.set(1, 1, 1);
+      propDummy.updateMatrix();
+      lampMetalInst.setMatrixAt(idx, propDummy.matrix);
+      lampBulbInst.setMatrixAt(idx, propDummy.matrix);
 
       this.physics.addStaticBox(
         {
@@ -605,7 +647,15 @@ export class WorldSystem {
         },
         false
       );
-    }
+    });
+    lampMetalInst.instanceMatrix.needsUpdate = true;
+    lampBulbInst.instanceMatrix.needsUpdate = true;
+    lampMetalInst.computeBoundingSphere();
+    lampBulbInst.computeBoundingSphere();
+    freezeStaticObject(lampMetalInst);
+    freezeStaticObject(lampBulbInst);
+    this.group.add(lampMetalInst);
+    this.group.add(lampBulbInst);
 
     this.buildPalmInstancedFoliage();
     this.buildAcaciaInstancedTrees();
@@ -617,20 +667,25 @@ export class WorldSystem {
 
     const wirePositions: number[] = [];
 
-    // Overhead utility poles & catenary power wires along Al-Nil Ave, Blvd 2 & Blvd 3
-    for (const rowZ of [-1.2, 27.4, 56.4]) {
-      const xs = [-60, -36, -12, 12, 36, 60];
-      xs.forEach((px) => {
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 6.4, 8), poleMat);
-        pole.position.set(px, 3.2, rowZ);
-        pole.castShadow = true;
-        freezeStaticObject(pole);
-        this.group.add(pole);
+    const utilCylGeo = new THREE.CylinderGeometry(0.09, 0.13, 6.4, 8);
+    utilCylGeo.translate(0, 3.2, 0);
+    const utilCrossGeo = new THREE.BoxGeometry(1.4, 0.1, 0.1);
+    utilCrossGeo.translate(0, 6.1, 0);
+    const utilPoleGeo = mergeStaticWorldGeos([utilCylGeo, utilCrossGeo]);
 
-        const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.1), poleMat);
-        crossBar.position.set(px, 6.1, rowZ);
-        freezeStaticObject(crossBar);
-        this.group.add(crossBar);
+    const rows = [-1.2, 27.4, 56.4];
+    const xs = [-60, -36, -12, 12, 36, 60];
+    const utilPoleInst = new THREE.InstancedMesh(utilPoleGeo, poleMat, rows.length * xs.length);
+    utilPoleInst.castShadow = true;
+    const poleDummy = new THREE.Object3D();
+    let utilIdx = 0;
+
+    // Overhead utility poles & catenary power wires along Al-Nil Ave, Blvd 2 & Blvd 3
+    for (const rowZ of rows) {
+      xs.forEach((px) => {
+        poleDummy.position.set(px, 0, rowZ);
+        poleDummy.updateMatrix();
+        utilPoleInst.setMatrixAt(utilIdx++, poleDummy.matrix);
 
         this.physics.addStaticBox(
           {
@@ -661,6 +716,11 @@ export class WorldSystem {
         }
       }
     }
+
+    utilPoleInst.instanceMatrix.needsUpdate = true;
+    utilPoleInst.computeBoundingSphere();
+    freezeStaticObject(utilPoleInst);
+    this.group.add(utilPoleInst);
 
     if (wirePositions.length > 0) {
       const wiresGeo = new THREE.BufferGeometry();
@@ -872,8 +932,14 @@ export class WorldSystem {
 
     const mins = this.buildings.npcAi.getGameTimeMinutes();
     const isNight = mins < 345 || mins >= 1110;
-    this.house.update(delta, elapsed, isNight, HOUSE_ROUTINE_CONFIG.milkHeatDurationSec);
-    this.shop.update(delta, elapsed, isNight);
+    this.house.update(
+      delta,
+      elapsed,
+      isNight,
+      HOUSE_ROUTINE_CONFIG.milkHeatDurationSec,
+      playerOrVehiclePos
+    );
+    this.shop.update(delta, elapsed, isNight, playerOrVehiclePos);
     this.vehicles.update(delta, playerOrVehiclePos, isNight);
 
     // Sync moving dynamic obstacles (traffic vehicles + patrolling street NPCs) for solid collision
@@ -881,5 +947,36 @@ export class WorldSystem {
     this.buildings.appendDynamicObstacles(this.dynamicObstaclesScratch);
     this.vehicles.traffic.appendDynamicObstacles(this.dynamicObstaclesScratch);
     this.physics.setDynamicObstacles(this.dynamicObstaclesScratch);
+  }
+
+  public dispose(): void {
+    this.buildings.dispose();
+    this.shop.dispose();
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
+    this.group.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry && !mesh.geometry.userData?.__sharedCached && !disposedGeos.has(mesh.geometry)) {
+        disposedGeos.add(mesh.geometry);
+        mesh.geometry.dispose();
+      }
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.dispose();
+      }
+      const mat = mesh.material;
+      if (Array.isArray(mat)) {
+        for (const m of mat) {
+          if (m && !m.userData?.__sharedCached && !disposedMats.has(m)) {
+            disposedMats.add(m);
+            m.dispose();
+          }
+        }
+      } else if (mat && !mat.userData?.__sharedCached && !disposedMats.has(mat)) {
+        disposedMats.add(mat);
+        mat.dispose();
+      }
+    });
+    this.group.clear();
+    this.interactions.clear();
   }
 }

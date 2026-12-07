@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { OwnedVehicle, PlayerData, PlayerSettings } from '../../types/player';
 import { InteractablePrompt } from '../../types/world';
+import { VehicleTelemetry } from '../../types/vehicle';
 import { AssetManager } from './AssetManager';
 import { RenderingSystem } from '../rendering/RenderingSystem';
 import { PhysicsSystem } from '../physics/PhysicsSystem';
 import { WorldSystem } from '../world/WorldSystem';
 import { InteractionSystem } from '../world/InteractionSystem';
 import { CharacterBuilder, CharacterRig } from '../character/CharacterBuilder';
-import { AnimationStateMachine } from '../character/AnimationStateMachine';
+import { AnimationContext, AnimationStateMachine } from '../character/AnimationStateMachine';
 import { CameraSystem } from '../camera/CameraSystem';
 import { InputManager } from '../input/InputManager';
 import { AudioSystem } from '../audio/AudioSystem';
@@ -106,6 +107,44 @@ export class GameEngine {
   private displayName = '';
   private lastZoneX = Infinity;
   private lastZoneZ = Infinity;
+  private lastTelemetrySent: VehicleTelemetry | null = null;
+  private autoSaveCounter = 0;
+  private lastAutoSaveState = {
+    x: NaN,
+    z: NaN,
+    yaw: NaN,
+    timeMin: -1,
+    day: -1,
+    hunger: -1,
+    thirst: -1,
+    stamina: -1,
+    activeVehId: null as string | null,
+    money: -1,
+    activeTask: '',
+  };
+  private playerAnimCtxScratch: AnimationContext = {
+    horizontalSpeed: 0,
+    verticalVelocity: 0,
+    isGrounded: true,
+    turnDeltaYaw: 0,
+    isCrouching: false,
+    isSitting: false,
+    seatPose: undefined,
+    isCarrying: false,
+    carryMode: 'none',
+    showChestCrate: false,
+    isTalking: false,
+    isInteracting: false,
+    isSleeping: false,
+    isWakingUp: false,
+    isPraying: false,
+    isDoingWudu: false,
+    isDrinkingTea: false,
+    isSweeping: false,
+    transitionState: 'none',
+    standingUpTimer: 0,
+    lookPitch: 0,
+  };
 
   // Reusable minimap snapshot to avoid GC churn
   private minimapSnapCache: {
@@ -298,11 +337,13 @@ export class GameEngine {
     };
   }
 
-  public flushSaveNow(): void {
+  public flushSaveNow(options?: { isAutoSave?: boolean }): void {
     if (this.disposed) return;
     const store = useGameStore.getState();
     const gameMin = Math.round(this.world.buildings.npcAi.getGameTimeMinutes());
-    store.setGameTimeMinutes(gameMin);
+    if (store.gameTimeMinutes !== gameMin) {
+      store.setGameTimeMinutes(gameMin);
+    }
 
     const activeVeh = this.world.vehicles.controller.getActiveVehicle();
     if (activeVeh && activeVeh.ownedRecordId) {
@@ -319,7 +360,27 @@ export class GameEngine {
       });
     }
 
-    store.saveCurrentProgress(this.getPlayerTransform());
+    const isAutoSave = Boolean(options?.isAutoSave);
+    if (isAutoSave) {
+      this.autoSaveCounter += 1;
+    }
+    const skipBackup = isAutoSave && this.autoSaveCounter % 6 !== 0;
+    store.saveCurrentProgress(this.getPlayerTransform(), {
+      skipBackup,
+      skipPolyWrite: isAutoSave,
+    });
+
+    this.lastAutoSaveState.x = this.playerPos.x;
+    this.lastAutoSaveState.z = this.playerPos.z;
+    this.lastAutoSaveState.yaw = this.playerYaw;
+    this.lastAutoSaveState.timeMin = gameMin;
+    this.lastAutoSaveState.day = store.dayNumber;
+    this.lastAutoSaveState.hunger = Math.round(this.hunger);
+    this.lastAutoSaveState.thirst = Math.round(this.thirst);
+    this.lastAutoSaveState.stamina = Math.round(this.stamina);
+    this.lastAutoSaveState.activeVehId = activeVeh?.id ?? null;
+    this.lastAutoSaveState.money = store.activePlayer?.money ?? -1;
+    this.lastAutoSaveState.activeTask = store.shopWork.activeTask;
   }
 
   public toggleCamera(): void {
@@ -469,7 +530,9 @@ export class GameEngine {
 
     const cur = useGameStore.getState().vehicleTelemetry;
     if (cur) {
-      useGameStore.getState().setVehicleTelemetry({ ...cur, seatRole: 'driver' });
+      const next = { ...cur, seatRole: 'driver' as const };
+      this.lastTelemetrySent = next;
+      useGameStore.getState().setVehicleTelemetry(next);
     }
   }
 
@@ -535,7 +598,7 @@ export class GameEngine {
     const store = useGameStore.getState();
     store.setVehicleIds(entity.id, entity.id);
     store.setNearbyPrompt(null);
-    store.setVehicleTelemetry({
+    const initialTelemetry: VehicleTelemetry = {
       vehicleId: entity.id,
       modelId: entity.spec.modelId,
       nameAr: entity.spec.nameAr,
@@ -547,7 +610,9 @@ export class GameEngine {
       headlightsOn: entity.headlightsOn,
       seatRole: chosenRole,
       isBicycle: entity.spec.modelId === 'bike_city',
-    });
+    };
+    this.lastTelemetrySent = initialTelemetry;
+    store.setVehicleTelemetry(initialTelemetry);
   }
 
   public exitCurrentVehicle(): void {
@@ -589,6 +654,7 @@ export class GameEngine {
         },
       });
     }
+    this.lastTelemetrySent = null;
     store.setVehicleTelemetry(null);
     store.setVehicleIds(null, vehicle.id);
   }
@@ -598,7 +664,9 @@ export class GameEngine {
     this.audio.playUiClick();
     const current = useGameStore.getState().vehicleTelemetry;
     if (current) {
-      useGameStore.getState().setVehicleTelemetry({ ...current, headlightsOn: on });
+      const next = { ...current, headlightsOn: on };
+      this.lastTelemetrySent = next;
+      useGameStore.getState().setVehicleTelemetry(next);
     }
   }
 
@@ -627,10 +695,12 @@ export class GameEngine {
       store.updateOwnedVehicle(v.ownedRecordId, { fuel: Math.round(v.fuel) });
     }
     if (store.vehicleTelemetry?.vehicleId === v.id) {
-      store.setVehicleTelemetry({
+      const next = {
         ...store.vehicleTelemetry,
         fuelPercent: Math.round(v.fuel),
-      });
+      };
+      this.lastTelemetrySent = next;
+      store.setVehicleTelemetry(next);
     }
     return true;
   }
@@ -646,10 +716,12 @@ export class GameEngine {
       store.updateOwnedVehicle(v.ownedRecordId, { condition: 100 });
     }
     if (store.vehicleTelemetry?.vehicleId === v.id) {
-      store.setVehicleTelemetry({
+      const next = {
         ...store.vehicleTelemetry,
         conditionPercent: 100,
-      });
+      };
+      this.lastTelemetrySent = next;
+      store.setVehicleTelemetry(next);
     }
     return true;
   }
@@ -1262,21 +1334,30 @@ export class GameEngine {
         this.playerRig.root.rotation.set(0, seatTransform.seatYaw, 0);
         this.playerRig.contactShadow.visible = false;
 
-        this.animator.update(this.playerRig, delta, {
-          horizontalSpeed: 0,
-          verticalVelocity: 0,
-          isGrounded: true,
-          turnDeltaYaw: 0,
-          isCrouching: false,
-          isSitting: true,
-          seatPose: seatTransform.sitPose,
-          isCarrying: false,
-          isTalking: false,
-          isInteracting: false,
-          transitionState: 'none',
-          standingUpTimer: 0,
-          lookPitch: this.cameraSystem.getPitch(),
-        });
+        const driveCtx = this.playerAnimCtxScratch;
+        driveCtx.horizontalSpeed = 0;
+        driveCtx.verticalVelocity = 0;
+        driveCtx.isGrounded = true;
+        driveCtx.turnDeltaYaw = 0;
+        driveCtx.isCrouching = false;
+        driveCtx.isSitting = true;
+        driveCtx.seatPose = seatTransform.sitPose;
+        driveCtx.isCarrying = false;
+        driveCtx.carryMode = 'none';
+        driveCtx.showChestCrate = false;
+        driveCtx.isTalking = false;
+        driveCtx.isInteracting = false;
+        driveCtx.isSleeping = false;
+        driveCtx.isWakingUp = false;
+        driveCtx.isPraying = false;
+        driveCtx.isDoingWudu = false;
+        driveCtx.isDrinkingTea = false;
+        driveCtx.isSweeping = false;
+        driveCtx.transitionState = 'none';
+        driveCtx.standingUpTimer = 0;
+        driveCtx.lookPitch = this.cameraSystem.getPitch();
+
+        this.animator.update(this.playerRig, delta, driveCtx);
 
         this.cameraSystem.updateVehicleCamera(
           delta,
@@ -1291,7 +1372,20 @@ export class GameEngine {
         );
 
         if (telemetry) {
-          store.setVehicleTelemetry(telemetry);
+          const prev = this.lastTelemetrySent;
+          if (
+            !prev ||
+            prev.vehicleId !== telemetry.vehicleId ||
+            prev.speedKmh !== telemetry.speedKmh ||
+            prev.gear !== telemetry.gear ||
+            prev.fuelPercent !== telemetry.fuelPercent ||
+            prev.conditionPercent !== telemetry.conditionPercent ||
+            prev.headlightsOn !== telemetry.headlightsOn ||
+            prev.seatRole !== telemetry.seatRole
+          ) {
+            this.lastTelemetrySent = telemetry;
+            store.setVehicleTelemetry(telemetry);
+          }
         }
 
         // Check if parked inside a Fuel Station / Repair Bay / Garage Pad while driving
@@ -1563,13 +1657,17 @@ export class GameEngine {
         // Proximity interactables + contextual house wake-up / drink / eat / vehicles
         let prompt: InteractablePrompt | null = null;
         if (this.isSleepingOnBed) {
-          prompt = {
-            id: 'action_wake_up',
-            type: 'house_bed',
-            labelAr: 'السرير القديم (عنقريب)',
-            actionLabelAr: 'النهوض من السرير',
-            worldPosition: this.playerPos.clone(),
-          };
+          if (store.nearbyPrompt?.id === 'action_wake_up') {
+            prompt = store.nearbyPrompt;
+          } else {
+            prompt = {
+              id: 'action_wake_up',
+              type: 'house_bed',
+              labelAr: 'السرير القديم (عنقريب)',
+              actionLabelAr: 'النهوض من السرير',
+              worldPosition: this.playerPos.clone(),
+            };
+          }
         } else if (isRoutineLocked) {
           prompt = null;
         } else {
@@ -1584,13 +1682,21 @@ export class GameEngine {
           (heldNow === 'tea_cup' || heldNow === 'bread') &&
           (!prompt || prompt.type === 'house_stove_pot' || prompt.type === 'house_fridge')
         ) {
-          prompt = {
-            id: 'action_consume_held',
-            type: 'house_drink_tea',
-            labelAr: heldNow === 'tea_cup' ? 'كوب الشاي باللبن' : 'فطور (خبز وتمر)',
-            actionLabelAr: heldNow === 'tea_cup' ? 'شرب الشاي' : 'تناول الفطور',
-            worldPosition: this.playerPos.clone(),
-          };
+          const expectedAction = heldNow === 'tea_cup' ? 'شرب الشاي' : 'تناول الفطور';
+          if (
+            store.nearbyPrompt?.id === 'action_consume_held' &&
+            store.nearbyPrompt.actionLabelAr === expectedAction
+          ) {
+            prompt = store.nearbyPrompt;
+          } else {
+            prompt = {
+              id: 'action_consume_held',
+              type: 'house_drink_tea',
+              labelAr: heldNow === 'tea_cup' ? 'كوب الشاي باللبن' : 'فطور (خبز وتمر)',
+              actionLabelAr: expectedAction,
+              worldPosition: this.playerPos.clone(),
+            };
+          }
         }
 
         if (!isRoutineLocked && !this.isSitting && !this.isCarrying) {
@@ -1614,32 +1720,42 @@ export class GameEngine {
               : Infinity;
 
             if (distVeh <= distStatic) {
-              prompt = {
-                id: `veh_prompt_${nearVeh.id}`,
-                type: 'vehicle',
-                labelAr: `${nearVeh.spec.nameAr} · ${nearVeh.plateNumber}`,
-                actionLabelAr: 'خيارات المركبة',
-                worldPosition: nearVeh.position.clone(),
-                vehicleId: nearVeh.id,
-                vehicleCapabilities: {
-                  hasPassengerSeat: nearVeh.spec.seats.some((s) => s.role === 'passenger'),
-                },
-              };
+              const vehPromptId = `veh_prompt_${nearVeh.id}`;
+              if (store.nearbyPrompt?.id === vehPromptId) {
+                prompt = store.nearbyPrompt;
+              } else {
+                prompt = {
+                  id: vehPromptId,
+                  type: 'vehicle',
+                  labelAr: `${nearVeh.spec.nameAr} · ${nearVeh.plateNumber}`,
+                  actionLabelAr: 'خيارات المركبة',
+                  worldPosition: nearVeh.position.clone(),
+                  vehicleId: nearVeh.id,
+                  vehicleCapabilities: {
+                    hasPassengerSeat: nearVeh.spec.seats.some((s) => s.role === 'passenger'),
+                  },
+                };
+              }
             }
           } else if (nearTraffic && !prompt) {
             const trafficHasPass =
               nearTraffic.modelId !== 'raksha_cargo' && nearTraffic.modelId !== 'bike_city';
-            prompt = {
-              id: `traffic_prompt_${nearTraffic.id}`,
-              type: 'vehicle',
-              labelAr: `${nearTraffic.nameAr} (طريق عام)`,
-              actionLabelAr: 'خيارات المركبة',
-              worldPosition: nearTraffic.position.clone(),
-              vehicleId: `traffic_${nearTraffic.id}`,
-              vehicleCapabilities: {
-                hasPassengerSeat: trafficHasPass,
-              },
-            };
+            const trafficPromptId = `traffic_prompt_${nearTraffic.id}`;
+            if (store.nearbyPrompt?.id === trafficPromptId) {
+              prompt = store.nearbyPrompt;
+            } else {
+              prompt = {
+                id: trafficPromptId,
+                type: 'vehicle',
+                labelAr: `${nearTraffic.nameAr} (طريق عام)`,
+                actionLabelAr: 'خيارات المركبة',
+                worldPosition: nearTraffic.position.clone(),
+                vehicleId: `traffic_${nearTraffic.id}`,
+                vehicleCapabilities: {
+                  hasPassengerSeat: trafficHasPass,
+                },
+              };
+            }
           }
         }
 
@@ -1665,28 +1781,30 @@ export class GameEngine {
             ? 'right_hand'
             : 'none';
 
-        const animState = this.animator.update(this.playerRig, delta, {
-          horizontalSpeed,
-          verticalVelocity: this.verticalVelocity,
-          isGrounded: this.isGrounded,
-          turnDeltaYaw,
-          isCrouching: snap.crouchToggled,
-          isSitting: this.isSitting,
-          isCarrying: carryMode !== 'none',
-          carryMode,
-          showChestCrate,
-          isTalking: this.talkingTimer > 0,
-          isInteracting: this.interactionTimer > 0,
-          isSleeping: this.isSleepingOnBed,
-          isWakingUp: this.wakeUpTimer > 0,
-          isPraying: this.prayerTimer > 0,
-          isDoingWudu: this.wuduTimer > 0,
-          isDrinkingTea: this.drinkTeaTimer > 0,
-          isSweeping: this.sweepingTimer > 0,
-          transitionState: 'none',
-          standingUpTimer: this.standingUpTimer,
-          lookPitch: this.cameraSystem.getPitch(),
-        });
+        const footCtx = this.playerAnimCtxScratch;
+        footCtx.horizontalSpeed = horizontalSpeed;
+        footCtx.verticalVelocity = this.verticalVelocity;
+        footCtx.isGrounded = this.isGrounded;
+        footCtx.turnDeltaYaw = turnDeltaYaw;
+        footCtx.isCrouching = snap.crouchToggled;
+        footCtx.isSitting = this.isSitting;
+        footCtx.seatPose = undefined;
+        footCtx.isCarrying = carryMode !== 'none';
+        footCtx.carryMode = carryMode;
+        footCtx.showChestCrate = showChestCrate;
+        footCtx.isTalking = this.talkingTimer > 0;
+        footCtx.isInteracting = this.interactionTimer > 0;
+        footCtx.isSleeping = this.isSleepingOnBed;
+        footCtx.isWakingUp = this.wakeUpTimer > 0;
+        footCtx.isPraying = this.prayerTimer > 0;
+        footCtx.isDoingWudu = this.wuduTimer > 0;
+        footCtx.isDrinkingTea = this.drinkTeaTimer > 0;
+        footCtx.isSweeping = this.sweepingTimer > 0;
+        footCtx.transitionState = 'none';
+        footCtx.standingUpTimer = this.standingUpTimer;
+        footCtx.lookPitch = this.cameraSystem.getPitch();
+
+        const animState = this.animator.update(this.playerRig, delta, footCtx);
 
         if (store.animationState !== animState) {
           store.setAnimationState(animState);
@@ -1795,11 +1913,29 @@ export class GameEngine {
       store.setPerformance(this.rendering.getPerformanceMetrics(chunks.loaded, chunks.total));
     }
 
-    // Auto-save every 10 seconds
+    // Auto-save every 10 seconds only when player/world state has meaningfully changed
     this.autoSaveTimer += delta;
     if (this.autoSaveTimer >= 10.0) {
       this.autoSaveTimer = 0;
-      this.flushSaveNow();
+      const last = this.lastAutoSaveState;
+      const dxSave = this.playerPos.x - last.x;
+      const dzSave = this.playerPos.z - last.z;
+      const moved = Number.isNaN(last.x) || dxSave * dxSave + dzSave * dzSave > 0.12;
+      const curVehId = activeVehicle?.id ?? null;
+      const dirty =
+        moved ||
+        Math.abs(this.playerYaw - last.yaw) > 0.2 ||
+        Math.abs(gameMin - last.timeMin) >= 10 ||
+        store.dayNumber !== last.day ||
+        Math.abs(Math.round(this.hunger) - last.hunger) >= 2 ||
+        Math.abs(Math.round(this.thirst) - last.thirst) >= 2 ||
+        Math.abs(Math.round(this.stamina) - last.stamina) >= 3 ||
+        curVehId !== last.activeVehId ||
+        (store.activePlayer?.money ?? -1) !== last.money ||
+        store.shopWork.activeTask !== last.activeTask;
+      if (dirty) {
+        this.flushSaveNow({ isAutoSave: true });
+      }
     }
 
     this.networkTimer += delta;
@@ -1989,6 +2125,7 @@ export class GameEngine {
     this.input.dispose();
     this.multiplayer.dispose();
     this.audio.dispose();
+    this.world.dispose();
     this.physics.dispose();
     this.assets.disposeAll();
     this.rendering.dispose();
