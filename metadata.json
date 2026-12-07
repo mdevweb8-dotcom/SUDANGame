@@ -1,0 +1,6 @@
+{
+  "name": "Sudan Life RP",
+  "description": "Realistic 3D Open World Life Simulation set in a vibrant Sudanese city along the Nile — featuring full character creation, modular outfits, skeletal animation state machine, dual-perspective cameras, and mobile-first controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

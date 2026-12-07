@@ -1,0 +1,13 @@
+{
+  "appId": "com.sudanliferp.game",
+  "appName": "Sudan Life RP",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0e0c0a",
+    "webContentsDebuggingEnabled": false
+  }
+}
