@@ -7,10 +7,10 @@ import {
 } from '../../types/poly';
 import {
   applyAnatomicalSkinWeights,
+  applySkirtSkinWeights,
   CANONICAL_LANDMARKS,
   createAnatomicalTubeGeometry,
   mergeCompatibleGeometries,
-  SkinRegionHint,
 } from './ProceduralBodyGeometry';
 
 export interface ClothingBuildResult {
@@ -176,7 +176,7 @@ function buildSleevesGeometry(opts: {
       }
       r += opts.radiusOffset;
       if (t < 0.08) {
-        r *= THREE.MathUtils.lerp(0.84, 1.0, THREE.MathUtils.smoothstep(t, 0.0, 0.08));
+        r *= THREE.MathUtils.lerp(0.95, 1.0, THREE.MathUtils.smoothstep(t, 0.0, 0.08));
       }
       if (opts.cuffFlare && t > 0.78) {
         r += opts.cuffFlare * THREE.MathUtils.smoothstep(t, 0.78, 1.0);
@@ -206,35 +206,15 @@ export const CLOTHING_REGISTRY: Record<PolyClothingOption, ClothingDefinition> =
       const mainParts: THREE.BufferGeometry[] = [];
       const robe = buildTorsoGarmentShell({
         gender,
-        bottomY: 0.16,
+        bottomY: 0.30,
         topY: 1.49,
-        offset: 0.018,
-        hemRadiusExtra: 0.048,
+        offset: 0.016,
+        hemRadiusExtra: 0.012,
         pleats: 10,
-        pleatDepth: 0.008,
+        pleatDepth: 0.006,
       });
-      // Split weight cleanly: upper robe follows torso, lower robe follows skirt/legs
-      applyAnatomicalSkinWeights(robe, 'torso_neck');
-      const pos = robe.attributes.position as THREE.BufferAttribute;
-      const idxAttr = robe.attributes.skinIndex as THREE.Uint16BufferAttribute;
-      const wAttr = robe.attributes.skinWeight as THREE.Float32BufferAttribute;
-      for (let i = 0; i < pos.count; i++) {
-        const y = pos.getY(i);
-        const x = pos.getX(i);
-        if (y < 0.88) {
-          const legFollow = THREE.MathUtils.smoothstep(y, 0.88, 0.28) * 0.72;
-          if (x > 0.025) {
-            idxAttr.setXYZW(i, 11, 0, 0, 0);
-            wAttr.setXYZW(i, legFollow, 1 - legFollow, 0, 0);
-          } else if (x < -0.025) {
-            idxAttr.setXYZW(i, 14, 0, 0, 0);
-            wAttr.setXYZW(i, legFollow, 1 - legFollow, 0, 0);
-          } else {
-            idxAttr.setXYZW(i, 0, 0, 0, 0);
-            wAttr.setXYZW(i, 1, 0, 0, 0);
-          }
-        }
-      }
+      // Smooth 4-bone blend: upper follows torso, lower tracks both hips + knees cleanly
+      applySkirtSkinWeights(robe, 0.30, 0.90, 0.92);
       mainParts.push(robe);
 
       // Wide flowing Jalabiya sleeves
@@ -276,34 +256,14 @@ export const CLOTHING_REGISTRY: Record<PolyClothingOption, ClothingDefinition> =
       // Modest draped inner gown
       const gown = buildTorsoGarmentShell({
         gender: 'female',
-        bottomY: 0.14,
+        bottomY: 0.27,
         topY: 1.48,
         offset: 0.014,
-        hemRadiusExtra: 0.040,
+        hemRadiusExtra: 0.014,
         pleats: 8,
         pleatDepth: 0.005,
       });
-      applyAnatomicalSkinWeights(gown, 'torso_neck');
-      const pos = gown.attributes.position as THREE.BufferAttribute;
-      const idxAttr = gown.attributes.skinIndex as THREE.Uint16BufferAttribute;
-      const wAttr = gown.attributes.skinWeight as THREE.Float32BufferAttribute;
-      for (let i = 0; i < pos.count; i++) {
-        const y = pos.getY(i);
-        const x = pos.getX(i);
-        if (y < 0.88) {
-          const legFollow = THREE.MathUtils.smoothstep(y, 0.88, 0.28) * 0.70;
-          if (x > 0.025) {
-            idxAttr.setXYZW(i, 11, 0, 0, 0);
-            wAttr.setXYZW(i, legFollow, 1 - legFollow, 0, 0);
-          } else if (x < -0.025) {
-            idxAttr.setXYZW(i, 14, 0, 0, 0);
-            wAttr.setXYZW(i, legFollow, 1 - legFollow, 0, 0);
-          } else {
-            idxAttr.setXYZW(i, 0, 0, 0, 0);
-            wAttr.setXYZW(i, 1, 0, 0, 0);
-          }
-        }
-      }
+      applySkirtSkinWeights(gown, 0.27, 0.90, 0.90);
       mainParts.push(gown);
 
       // Sleeves
@@ -547,24 +507,7 @@ export const CLOTHING_REGISTRY: Record<PolyClothingOption, ClothingDefinition> =
         offset: 0.016,
         hemRadiusExtra: 0.025,
       });
-      applyAnatomicalSkinWeights(coat, 'torso_neck');
-      const pos = coat.attributes.position as THREE.BufferAttribute;
-      const idxAttr = coat.attributes.skinIndex as THREE.Uint16BufferAttribute;
-      const wAttr = coat.attributes.skinWeight as THREE.Float32BufferAttribute;
-      for (let i = 0; i < pos.count; i++) {
-        const y = pos.getY(i);
-        const x = pos.getX(i);
-        if (y < 0.88) {
-          const legFollow = THREE.MathUtils.smoothstep(y, 0.88, 0.54) * 0.45;
-          if (x > 0.025) {
-            idxAttr.setXYZW(i, 11, 0, 0, 0);
-            wAttr.setXYZW(i, legFollow, 1 - legFollow, 0, 0);
-          } else if (x < -0.025) {
-            idxAttr.setXYZW(i, 14, 0, 0, 0);
-            wAttr.setXYZW(i, legFollow, 1 - legFollow, 0, 0);
-          }
-        }
-      }
+      applySkirtSkinWeights(coat, 0.54, 0.90, 0.52);
       mainParts.push(coat);
       mainParts.push(buildSleevesGeometry({ lengthFraction: 0.94, radiusOffset: 0.012 }));
 
@@ -643,30 +586,34 @@ export function buildPantsGeometry(
   pantsStyle: PolyPantsOption,
   isFullRobe: boolean
 ): THREE.BufferGeometry | null {
-  // Under a full Jalabiya or Thobe, build a lighter inner Sirwal only when visible or short hem
   const parts: THREE.BufferGeometry[] = [];
   const isShorts = pantsStyle === 'شورت' && !isFullRobe;
-  const maxFraction = isShorts ? 0.44 : isFullRobe ? 0.84 : 0.96;
+  const minFraction = isFullRobe ? 0.72 : 0.0;
+  const maxFraction = isShorts ? 0.44 : 0.96;
 
-  // Pelvis waistband bridge (tucked neatly inside shirt hems to prevent z-fighting)
-  const pelvisCover = new THREE.CylinderGeometry(0.142, 0.148, 0.13, 22);
-  pelvisCover.scale(1.12, 1, 0.75);
-  pelvisCover.translate(0, 0.895, 0);
-  applyAnatomicalSkinWeights(pelvisCover, 'torso_neck');
-  parts.push(pelvisCover);
+  // Under a full robe (Jalabiya/Thobe), skip upper thigh tubes completely so inner pants
+  // NEVER poke through the outer robe front/back during running, leaving clean lower Sirwal cuffs.
+  if (!isFullRobe) {
+    const pelvisCover = new THREE.CylinderGeometry(0.142, 0.148, 0.13, 22);
+    pelvisCover.scale(1.12, 1, 0.75);
+    pelvisCover.translate(0, 0.895, 0);
+    applyAnatomicalSkinWeights(pelvisCover, 'torso_neck');
+    parts.push(pelvisCover);
+  }
 
   for (const side of [1, -1] as const) {
     const basePts = side === 1 ? CANONICAL_LANDMARKS.leftLegPoints : CANONICAL_LANDMARKS.rightLegPoints;
     const fullCurve = new THREE.CatmullRomCurve3(basePts, false, 'catmullrom', 0.45);
     const subPts: THREE.Vector3[] = [];
-    const steps = 6;
+    const steps = isFullRobe ? 4 : 6;
     for (let i = 0; i <= steps; i++) {
-      subPts.push(fullCurve.getPointAt((i / steps) * maxFraction));
+      const frac = THREE.MathUtils.lerp(minFraction, maxFraction, i / steps);
+      subPts.push(fullCurve.getPointAt(frac));
     }
     const subCurve = new THREE.CatmullRomCurve3(subPts, false, 'catmullrom', 0.45);
 
-    const legCloth = createAnatomicalTubeGeometry(subCurve, 20, 14, (t) => {
-      const gt = t * maxFraction;
+    const legCloth = createAnatomicalTubeGeometry(subCurve, isFullRobe ? 10 : 20, 14, (t) => {
+      const gt = THREE.MathUtils.lerp(minFraction, maxFraction, t);
       let r = 0.072;
       if (gt < 0.48) {
         r = THREE.MathUtils.lerp(0.092, 0.068, gt / 0.48);
@@ -676,7 +623,7 @@ export function buildPantsGeometry(
         r = THREE.MathUtils.lerp(0.066, 0.054, (gt - 0.78) / 0.22);
       }
       if (isFullRobe) {
-        r *= 0.72; // Concealed cleanly under flowing Jalabiya / Thobe skirt
+        r *= 0.84;
       } else if (pantsStyle === 'جلابية') {
         r += 0.008; // Loose Sudanese Sirwal cut
       }

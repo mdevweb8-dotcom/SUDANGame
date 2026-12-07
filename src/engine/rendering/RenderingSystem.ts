@@ -211,21 +211,53 @@ export class RenderingSystem {
 
   private lastLitMinutes = -999;
   private sunOffsetScratch = new THREE.Vector3(42, 58, 28);
+  private readonly _lightDir = new THREE.Vector3();
+  private readonly _lightRight = new THREE.Vector3();
+  private readonly _lightUp = new THREE.Vector3();
+  private readonly _worldUp = new THREE.Vector3(0, 1, 0);
 
   public updateSunTarget(x: number, z: number): void {
     if (!this.sunLight.castShadow) return;
-    const dx = x - this.lastSunX;
-    const dz = z - this.lastSunZ;
-    if (dx * dx + dz * dz < 0.2) return;
-    this.lastSunX = x;
-    this.lastSunZ = z;
+
+    // Snap shadow frustum center to discrete light-space shadow texels to eliminate shadow crawling
+    const shadowCam = this.sunLight.shadow.camera;
+    const frustumSize = Math.max(1, (shadowCam.right - shadowCam.left) || 68);
+    const mapWidth = Math.max(256, this.sunLight.shadow.mapSize.x || 1024);
+    const texelSize = frustumSize / mapWidth;
+
+    this._lightDir.copy(this.sunOffsetScratch).normalize();
+    this._lightRight.crossVectors(this._worldUp, this._lightDir);
+    if (this._lightRight.lengthSq() < 1e-4) {
+      this._lightRight.set(1, 0, 0);
+    } else {
+      this._lightRight.normalize();
+    }
+    this._lightUp.crossVectors(this._lightDir, this._lightRight).normalize();
+
+    const projR = Math.round((x * this._lightRight.x + z * this._lightRight.z) / texelSize) * texelSize;
+    const projU = Math.round((x * this._lightUp.x + z * this._lightUp.z) / texelSize) * texelSize;
+
+    const snappedX = this._lightRight.x * projR + this._lightUp.x * projU;
+    const snappedY = this._lightRight.y * projR + this._lightUp.y * projU;
+    const snappedZ = this._lightRight.z * projR + this._lightUp.z * projU;
+
+    if (
+      Math.abs(snappedX - this.lastSunX) < 1e-4 &&
+      Math.abs(snappedZ - this.lastSunZ) < 1e-4
+    ) {
+      return;
+    }
+
+    this.lastSunX = snappedX;
+    this.lastSunZ = snappedZ;
+    this.sunLight.target.position.set(snappedX, snappedY, snappedZ);
     this.sunLight.position.set(
-      x + this.sunOffsetScratch.x,
-      this.sunOffsetScratch.y,
-      z + this.sunOffsetScratch.z
+      snappedX + this.sunOffsetScratch.x,
+      snappedY + this.sunOffsetScratch.y,
+      snappedZ + this.sunOffsetScratch.z
     );
-    this.sunLight.target.position.set(x, 0, z);
     this.sunLight.target.updateMatrixWorld();
+    this.sunLight.updateMatrixWorld();
   }
 
   public updateTimeOfDay(
@@ -251,7 +283,6 @@ export class RenderingSystem {
     const sunDir = this.sky.getSunDirection();
     const sunElev = sunDir.y;
 
-    // Align directional shadow offset with solar/lunar arc while preserving shadow stability
     if (sunElev >= -0.05) {
       this.sunOffsetScratch.set(
         sunDir.x * 68,
@@ -261,6 +292,8 @@ export class RenderingSystem {
     } else {
       this.sunOffsetScratch.set(-sunDir.x * 56, 46, -sunDir.z * 56);
     }
+    this.lastSunX = Infinity;
+    this.lastSunZ = Infinity;
 
     const bg = this.scene.background as THREE.Color;
     const nightBg = new THREE.Color(0x050a16);

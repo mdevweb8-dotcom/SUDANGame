@@ -146,8 +146,11 @@ export class WorldSystem {
     const promGeo = new THREE.PlaneGeometry(240, 12);
     promGeo.rotateX(-Math.PI / 2);
     const promMat = this.assets.getPavingMaterial(30, 2);
+    promMat.polygonOffset = true;
+    promMat.polygonOffsetFactor = -1;
+    promMat.polygonOffsetUnits = -1;
     const promenade = new THREE.Mesh(promGeo, promMat);
-    promenade.position.set(0, 0.02, -20);
+    promenade.position.set(0, 0.004, -20);
     promenade.receiveShadow = true;
     freezeStaticObject(promenade);
     this.group.add(promenade);
@@ -156,12 +159,15 @@ export class WorldSystem {
     const roadGeo = new THREE.PlaneGeometry(240, 12);
     roadGeo.rotateX(-Math.PI / 2);
     const roadMat = this.assets.getAsphaltMaterial(1, 20);
+    roadMat.polygonOffset = true;
+    roadMat.polygonOffsetFactor = -2;
+    roadMat.polygonOffsetUnits = -2;
     if (roadMat.map) {
       roadMat.map.center.set(0.5, 0.5);
       roadMat.map.rotation = Math.PI / 2;
     }
     const road = new THREE.Mesh(roadGeo, roadMat);
-    road.position.set(0, 0.03, -8);
+    road.position.set(0, 0.008, -8);
     road.receiveShadow = true;
     freezeStaticObject(road);
     this.group.add(road);
@@ -169,8 +175,12 @@ export class WorldSystem {
     // Central open urban plaza (z = 2 to 92)
     const plazaGeo = new THREE.PlaneGeometry(144, 92);
     plazaGeo.rotateX(-Math.PI / 2);
-    const plaza = new THREE.Mesh(plazaGeo, this.assets.getPavingMaterial(22, 14));
-    plaza.position.set(0, 0.018, 44);
+    const plazaMat = this.assets.getPavingMaterial(22, 14);
+    plazaMat.polygonOffset = true;
+    plazaMat.polygonOffsetFactor = -1;
+    plazaMat.polygonOffsetUnits = -1;
+    const plaza = new THREE.Mesh(plazaGeo, plazaMat);
+    plaza.position.set(0, 0.002, 44);
     plaza.receiveShadow = true;
     freezeStaticObject(plaza);
     this.group.add(plaza);
@@ -180,7 +190,7 @@ export class WorldSystem {
     blvdGeo.rotateX(-Math.PI / 2);
     for (const bz of [31.5, 60.5]) {
       const blvd = new THREE.Mesh(blvdGeo, roadMat);
-      blvd.position.set(0, 0.03, bz);
+      blvd.position.set(0, 0.008, bz);
       blvd.receiveShadow = true;
       freezeStaticObject(blvd);
       this.group.add(blvd);
@@ -190,9 +200,12 @@ export class WorldSystem {
     const nsGeo = new THREE.PlaneGeometry(7.2, 84);
     nsGeo.rotateX(-Math.PI / 2);
     const nsMat = this.assets.getAsphaltMaterial(1, 10);
+    nsMat.polygonOffset = true;
+    nsMat.polygonOffsetFactor = -1;
+    nsMat.polygonOffsetUnits = -1;
     for (const nx of [-66, 66]) {
       const nsRoad = new THREE.Mesh(nsGeo, nsMat);
-      nsRoad.position.set(nx, 0.028, 28);
+      nsRoad.position.set(nx, 0.006, 28);
       nsRoad.receiveShadow = true;
       freezeStaticObject(nsRoad);
       this.group.add(nsRoad);
@@ -280,8 +293,8 @@ export class WorldSystem {
     const fuelGroup = new THREE.Group();
     fuelGroup.position.set(fx, 0, fz);
 
-    const fuelPad = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.08, 9.5), asphaltBayMat);
-    fuelPad.position.y = 0.04;
+    const fuelPad = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.018, 9.5), asphaltBayMat);
+    fuelPad.position.y = 0.001;
     fuelPad.receiveShadow = true;
     fuelGroup.add(fuelPad);
 
@@ -294,10 +307,10 @@ export class WorldSystem {
     fuelGroup.add(canopyTop);
 
     const canopyStripe = new THREE.Mesh(
-      new THREE.BoxGeometry(9.72, 0.28, 6.32),
+      new THREE.BoxGeometry(9.72, 0.18, 6.32),
       new THREE.MeshStandardMaterial({ color: '#d97706', emissive: '#b45309', emissiveIntensity: 0.35 })
     );
-    canopyStripe.position.set(0, 4.05, 0);
+    canopyStripe.position.set(0, 4.02, 0);
     fuelGroup.add(canopyStripe);
 
     for (const px of [-3.6, 3.6]) {
@@ -358,8 +371,8 @@ export class WorldSystem {
     const repairGroup = new THREE.Group();
     repairGroup.position.set(rx, 0, rz);
 
-    const bayPad = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.08, 8.5), concreteMat);
-    bayPad.position.y = 0.04;
+    const bayPad = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.018, 8.5), concreteMat);
+    bayPad.position.y = 0.001;
     bayPad.receiveShadow = true;
     repairGroup.add(bayPad);
 
@@ -443,8 +456,8 @@ export class WorldSystem {
     const dealerGroup = new THREE.Group();
     dealerGroup.position.set(gx, 0, gz);
 
-    const dealerPad = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.08, 6.2), asphaltBayMat);
-    dealerPad.position.y = 0.04;
+    const dealerPad = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.018, 6.2), asphaltBayMat);
+    dealerPad.position.y = 0.001;
     dealerPad.receiveShadow = true;
     dealerGroup.add(dealerPad);
 
@@ -489,7 +502,7 @@ export class WorldSystem {
       new THREE.MeshBasicMaterial({ color: '#d69f4c', side: THREE.DoubleSide })
     );
     padRing.rotation.x = -Math.PI / 2;
-    padRing.position.set(gx + 1.0, 0.05, gz - 6.7);
+    padRing.position.set(gx + 1.0, 0.012, gz - 6.7);
     freezeStaticObject(padRing);
     this.group.add(padRing);
 

@@ -185,14 +185,21 @@ export class SouqShopBuilder {
       maxZ,
     });
 
-    // Front market apron / sidewalk extending south toward Boulevard 2
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(width + 2.0, 0.04, 3.8), floorMat);
-    apron.position.set(centerX, 0.005, minZ - 1.9);
+    // Front market apron / sidewalk extending south toward Boulevard 2 (polygonOffset prevents road z-fighting)
+    const apronMat = new THREE.MeshStandardMaterial({
+      color: '#8c7e6c',
+      roughness: 0.88,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(width + 2.0, 0.006, 3.8), apronMat);
+    apron.position.set(centerX, 0.008, minZ - 1.9);
     apron.receiveShadow = true;
     this.group.add(apron);
 
-    // Weathered corrugated roof canopy (camera-blocking only)
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.6, 0.16, depth + 0.6), roofMat);
+    // Weathered corrugated roof canopy (overlaps wall top by 1cm to prevent corner sky slivers)
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.6, 0.18, depth + 0.6), roofMat);
     roof.position.set(centerX, wallH + 0.08, centerZ);
     roof.castShadow = true;
     this.group.add(roof);
@@ -201,7 +208,7 @@ export class SouqShopBuilder {
         id: 'shop_roof_col',
         minX: minX - 0.3,
         maxX: maxX + 0.3,
-        minY: wallH,
+        minY: wallH - 0.04,
         maxY: wallH + 0.3,
         minZ: minZ - 0.3,
         maxZ: maxZ + 0.3,
@@ -266,18 +273,18 @@ export class SouqShopBuilder {
       }
     };
 
-    // North Back Wall (solid)
-    addWall('shop_wall_back', centerX, wallH * 0.5, maxZ, width, wallH, 0.26);
-    // West Wall (solid)
-    addWall('shop_wall_west', minX, wallH * 0.5, centerZ, 0.26, wallH, depth);
-    // East Wall (solid)
-    addWall('shop_wall_east', maxX, wallH * 0.5, centerZ, 0.26, wallH, depth);
+    // North Back Wall (full outer corner span)
+    addWall('shop_wall_back', centerX, wallH * 0.5, maxZ, width + 0.26, wallH, 0.26);
+    // West Wall (trimmed inside front/back corner thickness)
+    addWall('shop_wall_west', minX, wallH * 0.5, centerZ, 0.26, wallH, depth - 0.26);
+    // East Wall (trimmed inside front/back corner thickness)
+    addWall('shop_wall_east', maxX, wallH * 0.5, centerZ, 0.26, wallH, depth - 0.26);
 
     // South Front Wall with wide 2.4m central shop entrance [doorPos.x - 1.2 .. doorPos.x + 1.2]
-    const leftWidth = doorPos.x - 1.2 - minX; // 3.6m
-    const rightWidth = maxX - (doorPos.x + 1.2); // 3.6m
-    addWall('shop_wall_front_l', minX + leftWidth * 0.5, wallH * 0.5, minZ, leftWidth, wallH, 0.26);
-    addWall('shop_wall_front_r', maxX - rightWidth * 0.5, wallH * 0.5, minZ, rightWidth, wallH, 0.26);
+    const leftWidth = doorPos.x - 1.2 - minX + 0.13; // includes outer corner thickness
+    const rightWidth = maxX - (doorPos.x + 1.2) + 0.13;
+    addWall('shop_wall_front_l', minX - 0.13 + leftWidth * 0.5, wallH * 0.5, minZ, leftWidth, wallH, 0.26);
+    addWall('shop_wall_front_r', maxX + 0.13 - rightWidth * 0.5, wallH * 0.5, minZ, rightWidth, wallH, 0.26);
     addWall('shop_wall_front_lintel', doorPos.x, 2.9, minZ, 2.44, 1.2, 0.26, false, true);
 
     // Prominent Shop Signboard above entrance (camera-blocking only)
@@ -402,17 +409,17 @@ export class SouqShopBuilder {
       maxZ: 38.6,
     });
 
-    // 2. Large West Goods Shelf Unit (x = 17.6, z = 36.0 .. 41.5)
+    // 2. Large West Goods Shelf Unit (x = 17.64, clear of west wall)
     for (const sz of [36.5, 39.0, 41.0]) {
       const shelfUnit = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.4, 2.2), woodMat);
-      shelfUnit.position.set(17.6, 1.2, sz);
+      shelfUnit.position.set(17.64, 1.2, sz);
       shelfUnit.castShadow = true;
       this.group.add(shelfUnit);
 
       this.physics.addStaticBox({
         id: `shop_shelf_w_${sz}`,
-        minX: 17.3,
-        maxX: 17.9,
+        minX: 17.34,
+        maxX: 17.94,
         minY: 0,
         maxY: 2.5,
         minZ: sz - 1.1,
@@ -425,22 +432,22 @@ export class SouqShopBuilder {
           lvl === 0 ? '#f59e0b' : lvl === 1 ? '#0284c7' : '#10b981',
           lvl === 0 ? 'sack' : lvl === 1 ? 'box' : 'can'
         );
-        prod.position.set(17.85, 0.45 + lvl * 0.72, sz - 0.4 + lvl * 0.3);
+        prod.position.set(17.88, 0.45 + lvl * 0.72, sz - 0.4 + lvl * 0.3);
         this.group.add(prod);
       }
     }
 
-    // 3. East Goods Shelf Unit (x = 26.2, z = 36.0 .. 41.5)
+    // 3. East Goods Shelf Unit (x = 26.16, clear of east wall)
     for (const sz of [36.5, 39.0, 41.0]) {
       const shelfUnit = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.4, 2.2), woodMat);
-      shelfUnit.position.set(26.2, 1.2, sz);
+      shelfUnit.position.set(26.16, 1.2, sz);
       shelfUnit.castShadow = true;
       this.group.add(shelfUnit);
 
       this.physics.addStaticBox({
         id: `shop_shelf_e_${sz}`,
-        minX: 25.9,
-        maxX: 26.5,
+        minX: 25.86,
+        maxX: 26.46,
         minY: 0,
         maxY: 2.5,
         minZ: sz - 1.1,
@@ -788,10 +795,10 @@ export class SouqShopBuilder {
 
     // Back storage area pad & zone marker inside north-east corner (مخزن خلفي)
     const storagePad = new THREE.Mesh(
-      new THREE.BoxGeometry(2.1, 0.04, 1.8),
+      new THREE.BoxGeometry(2.1, 0.016, 1.8),
       new THREE.MeshStandardMaterial({ color: '#ca8a04', roughness: 0.75 })
     );
-    storagePad.position.set(24.75, 0.04, 41.2);
+    storagePad.position.set(24.75, 0.042, 41.2);
     this.group.add(storagePad);
 
     this.interactions.register({

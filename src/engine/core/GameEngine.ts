@@ -513,6 +513,7 @@ export class GameEngine {
 
     const chosenRole = this.world.vehicles.controller.getActiveSeatRole();
     this.input.resetCrouch();
+    this.input.setSprintToggled(false);
     this.input.resetTouchDriving();
     const seat = this.world.vehicles.controller.getSeatWorldTransform(entity);
     this.playerPos.copy(seat.position);
@@ -736,6 +737,7 @@ export class GameEngine {
         this.preSitPos.copy(this.playerPos);
         this.isSitting = true;
         this.input.resetCrouch();
+        this.input.setSprintToggled(false);
         this.playerPos.copy(seatPos);
         this.playerYaw = item?.seatYaw ?? prompt.seatYaw ?? Math.PI;
         this.physics.teleportPlayer(this.playerPos.x, this.playerPos.y, this.playerPos.z);
@@ -1468,7 +1470,7 @@ export class GameEngine {
           if (wantsSprint) {
             this.sprintDuration += delta;
           } else {
-            this.sprintDuration = Math.max(0, this.sprintDuration - delta * 2.5);
+            this.sprintDuration = 0;
           }
 
           let targetSpeed = 0;
@@ -1495,7 +1497,7 @@ export class GameEngine {
             this.playerYaw += diff * Math.min(1, delta * 16);
           }
 
-          const accelLambda = targetSpeed > this.currentMoveSpeed ? 11.5 : 15.5;
+          const accelLambda = targetSpeed > this.currentMoveSpeed ? 11.5 : 19.5;
           this.currentMoveSpeed = THREE.MathUtils.damp(
             this.currentMoveSpeed,
             targetSpeed,
@@ -1523,9 +1525,11 @@ export class GameEngine {
             this.isGrounded = false;
             this.stamina = Math.max(0, this.stamina - 4);
             this.audio.playJump();
+          } else if (this.isGrounded) {
+            this.verticalVelocity = -Math.min(1.5, 18.5 * delta);
+          } else {
+            this.verticalVelocity -= 18.5 * delta;
           }
-
-          this.verticalVelocity -= 18.5 * delta;
 
           const desiredDelta = {
             x: this.currentMoveDir.x * horizontalSpeed * delta,
@@ -1652,6 +1656,7 @@ export class GameEngine {
 
         this.playerRig.root.position.copy(this.playerPos);
         this.playerRig.root.rotation.y = this.playerYaw;
+        this.playerRig.contactShadow.position.y = this.playerPos.y > 0.01 ? 0.005 : 0.016;
 
         const showChestCrate = this.isCarrying || heldNow === 'shop_crate';
         const carryMode = showChestCrate
@@ -1697,7 +1702,8 @@ export class GameEngine {
           this.isSitting || this.prayerTimer > 0,
           this.playerYaw,
           snap.moveY,
-          this.isSleepingOnBed
+          this.isSleepingOnBed,
+          snap.moveX
         );
 
         this.rendering.updateSunTarget(this.playerPos.x, this.playerPos.z);

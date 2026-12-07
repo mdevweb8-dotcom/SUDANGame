@@ -38,13 +38,14 @@ export class InputManager {
   private lookDeltaX = 0;
   private lookDeltaY = 0;
   private sprintToggled = false;
-  private virtualAutoSprint = false;
   private crouchToggled = false;
   private jumpQueued = false;
   private interactQueued = false;
   private cameraToggleQueued = false;
   private headlightsQueued = false;
   private hornQueued = false;
+  private sprintListeners = new Set<(sprint: boolean) => void>();
+  private crouchListeners = new Set<(crouch: boolean) => void>();
 
   private touchDriving = {
     throttle: 0,
@@ -95,6 +96,7 @@ export class InputManager {
     this.isMouseDragging = false;
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
+    this.setSprintToggled(false);
     this.resetTouchDriving();
   };
 
@@ -125,7 +127,7 @@ export class InputManager {
       e.preventDefault();
       this.jumpQueued = true;
     } else if (effective === 'KeyC') {
-      this.crouchToggled = !this.crouchToggled;
+      this.toggleCrouch();
     } else if (effective === 'KeyE' || effective === 'KeyF') {
       this.interactQueued = true;
     } else if (effective === 'KeyV') {
@@ -144,6 +146,9 @@ export class InputManager {
     if (code) this.keys.delete(code);
     const arCode = ARABIC_KEY_TO_CODE[e.key];
     if (arCode) this.keys.delete(arCode);
+    if (code === 'ShiftLeft' || code === 'ShiftRight') {
+      this.setSprintToggled(false);
+    }
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
@@ -174,8 +179,6 @@ export class InputManager {
   public setVirtualJoystick(x: number, y: number): void {
     this.virtualMoveX = x;
     this.virtualMoveY = y;
-    const mag = Math.hypot(x, y);
-    this.virtualAutoSprint = mag >= 0.88;
   }
 
   public setTouchDrivingInput(partial: Partial<typeof this.touchDriving>): void {
@@ -197,8 +200,33 @@ export class InputManager {
     this.lookDeltaY += dy;
   }
 
+  public onSprintChange(cb: (sprint: boolean) => void): () => void {
+    this.sprintListeners.add(cb);
+    return () => this.sprintListeners.delete(cb);
+  }
+
+  public onCrouchChange(cb: (crouch: boolean) => void): () => void {
+    this.crouchListeners.add(cb);
+    return () => this.crouchListeners.delete(cb);
+  }
+
+  public isSprintToggled(): boolean {
+    return this.sprintToggled;
+  }
+
   public setSprintToggled(sprint: boolean): void {
+    if (this.sprintToggled === sprint) return;
     this.sprintToggled = sprint;
+    if (sprint && this.crouchToggled) {
+      this.crouchToggled = false;
+      this.crouchListeners.forEach((cb) => cb(false));
+    }
+    this.sprintListeners.forEach((cb) => cb(this.sprintToggled));
+  }
+
+  public toggleSprint(): boolean {
+    this.setSprintToggled(!this.sprintToggled);
+    return this.sprintToggled;
   }
 
   public triggerJump(): void {
@@ -207,10 +235,16 @@ export class InputManager {
 
   public toggleCrouch(): void {
     this.crouchToggled = !this.crouchToggled;
+    if (this.crouchToggled && this.sprintToggled) {
+      this.setSprintToggled(false);
+    }
+    this.crouchListeners.forEach((cb) => cb(this.crouchToggled));
   }
 
   public resetCrouch(): void {
+    if (!this.crouchToggled) return;
     this.crouchToggled = false;
+    this.crouchListeners.forEach((cb) => cb(false));
   }
 
   public triggerInteract(): void {
@@ -260,7 +294,6 @@ export class InputManager {
       lookDeltaY: this.lookDeltaY,
       sprint:
         this.sprintToggled ||
-        this.virtualAutoSprint ||
         this.keys.has('ShiftLeft') ||
         this.keys.has('ShiftRight'),
       jumpPressed: this.jumpQueued,

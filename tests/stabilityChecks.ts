@@ -13,6 +13,7 @@ import { useGameStore, DEFAULT_SHOP_WORK } from '../src/state/gameStore';
 import { SHOP_SUPPLIER_DELIVERY, SHOP_WORK_CONFIG } from '../src/data/economyCatalog';
 import { CharacterConfig } from '../src/types/character';
 import { createDefaultPolyCustomization, DEFAULT_EQUIPPED_GEAR } from '../src/types/poly';
+import { buildFullClothingPackage } from '../src/engine/character/ProceduralClothing';
 
 function makeTestCharacterConfig(): CharacterConfig {
   const poly = createDefaultPolyCustomization();
@@ -291,14 +292,27 @@ async function runTestB_Character(): Promise<void> {
     };
   };
 
-  // 1. Idle arm clearance
+  // 1. Idle arm clearance & neutral relaxed downward hang (never stuck raised forward!)
   const idleStats = stepAndCheck(baseCtx(), 1.0, 'Idle');
   assert.ok(
     idleStats.lastLShoulderZ <= -0.18 && idleStats.lastRShoulderZ >= 0.18,
     `Idle arms pressed too close to torso (Lz=${idleStats.lastLShoulderZ.toFixed(3)}, Rz=${idleStats.lastRShoulderZ.toFixed(3)})`
   );
+  assert.ok(
+    idleStats.lastLShoulderX > -0.10 && idleStats.lastRShoulderX > -0.10,
+    `Idle arms raised forward unnaturally (Lx=${idleStats.lastLShoulderX.toFixed(3)}, Rx=${idleStats.lastRShoulderX.toFixed(3)})`
+  );
 
-  // 2. Walk arm swing (must NOT be stiff!)
+  // 1b. Brief (<0.12s) single-frame ungrounded probe must NOT trigger Jumping zombie arms
+  const briefProbeState = asm.update(rig, 1 / 60, {
+    ...baseCtx(),
+    isGrounded: false,
+    verticalVelocity: -0.3,
+    horizontalSpeed: 2.0,
+  });
+  assert.notEqual(briefProbeState, 'Jumping', 'Brief downward step probe must not trigger Jumping state');
+
+  // 2. Walk arm & leg stride (must NOT be stiff or static!)
   const walkStats = stepAndCheck({ ...baseCtx(), horizontalSpeed: 1.65 }, 1.6, 'Walk');
   assert.ok(
     walkStats.lShoulderRange > 0.35 && walkStats.rShoulderRange > 0.35,
@@ -307,12 +321,32 @@ async function runTestB_Character(): Promise<void> {
   assert.ok(walkStats.lHipRange > 0.55, `Walk leg swing too weak (${walkStats.lHipRange.toFixed(3)})`);
   assert.ok(walkStats.minLElbow < -0.15, `Walk elbow too rigid (${walkStats.minLElbow.toFixed(3)})`);
 
-  // 3. Run arm swing
+  // 2b. Jalabiya inner Sirwal must only generate lower ankle cuffs (never upper thigh tubes piercing front of robe)
+  const jalaPkg = buildFullClothingPackage({
+    gender: 'male',
+    clothingStyle: 'جلابية',
+    clothingColor: '#f3efe6',
+    pantsStyle: 'جلابية',
+    shoesStyle: 'سفنجة',
+  });
+  assert.ok(jalaPkg.bottomGeometry, 'Expected lower Sirwal cuffs geometry under Jalabiya');
+  const botPos = jalaPkg.bottomGeometry.attributes.position as THREE.BufferAttribute;
+  let maxBotY = -Infinity;
+  for (let i = 0; i < botPos.count; i++) {
+    maxBotY = Math.max(maxBotY, botPos.getY(i));
+  }
+  assert.ok(
+    maxBotY < 0.45,
+    `Inner Sirwal extends too high under Jalabiya (maxY=${maxBotY.toFixed(3)}), risking leg clipping through robe`
+  );
+
+  // 3. Run arm swing & high stride
   const runStats = stepAndCheck({ ...baseCtx(), horizontalSpeed: 5.2 }, 1.2, 'Run');
   assert.ok(
     runStats.lShoulderRange > 0.75 && runStats.rShoulderRange > 0.75,
     `Run arm swing too weak (L=${runStats.lShoulderRange.toFixed(3)}, R=${runStats.rShoulderRange.toFixed(3)})`
   );
+  assert.ok(runStats.lHipRange > 0.85, `Run leg stride too weak (${runStats.lHipRange.toFixed(3)})`);
   assert.ok(runStats.minLElbow < -0.65, `Run elbow bend missing (${runStats.minLElbow.toFixed(3)})`);
 
   // 4. Two-hand Carry Idle + Walk
@@ -379,13 +413,22 @@ async function runTestC_HouseAndShop(): Promise<void> {
   const shop = new SouqShopBuilder(physics, interactions, false);
   await shop.buildAsync(charBuilder);
 
-  // 1. Floor slab height consistency (0.03 inside house & shop, 0 outside)
+  // 1. Floor slab height consistency & sustained flat locomotion grounding (0.03 inside house & shop, 0 outside)
   const houseFloorRes = physics.moveCharacter({ x: -16.0, y: 0.4, z: 75.0 }, { x: 0, y: -0.6, z: 0 });
   const shopFloorRes = physics.moveCharacter({ x: 22.0, y: 0.4, z: 38.0 }, { x: 0, y: -0.6, z: 0 });
   const streetFloorRes = physics.moveCharacter({ x: 0, y: 0.4, z: 12.0 }, { x: 0, y: -0.6, z: 0 });
   assert.ok(Math.abs(houseFloorRes.y - 0.03) < 0.005, `House floor slab height wrong: ${houseFloorRes.y}`);
   assert.ok(Math.abs(shopFloorRes.y - 0.03) < 0.005, `Shop floor slab height wrong: ${shopFloorRes.y}`);
   assert.ok(Math.abs(streetFloorRes.y - 0) < 0.005, `Street floor height wrong: ${streetFloorRes.y}`);
+
+  // Sustained outdoor walk across 30 frames must remain strictly grounded without hovering
+  let walkPos = { x: 0, y: 0, z: 15.0 };
+  for (let i = 0; i < 30; i++) {
+    const step = physics.moveCharacter(walkPos, { x: 0.04, y: -0.005, z: -0.05 });
+    assert.equal(step.grounded, true, `Outdoor walk lost ground at step ${i}: y=${step.y}`);
+    assert.ok(Math.abs(step.y) < 1e-4, `Outdoor walk hovered above floor at step ${i}: y=${step.y}`);
+    walkPos = { x: step.x, y: step.y, z: step.z };
+  }
 
   // 2. House door closed vs open collider sync
   assert.equal(

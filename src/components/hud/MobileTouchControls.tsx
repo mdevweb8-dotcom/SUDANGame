@@ -22,7 +22,6 @@ export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
 
   const [sprintActive, setSprintActive] = useState(false);
   const [crouchActive, setCrouchActive] = useState(false);
-  const [autoSprinting, setAutoSprinting] = useState(false);
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const [dynamicRingOffset, setDynamicRingOffset] = useState({ x: 0, y: 0 });
 
@@ -32,11 +31,22 @@ export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
   const lookLast = useRef({ x: 0, y: 0 });
 
   useEffect(() => {
+    if (!engine) return;
+    setSprintActive(engine.input.isSprintToggled());
+    const unsubSprint = engine.input.onSprintChange((s) => setSprintActive(s));
+    const unsubCrouch = engine.input.onCrouchChange((c) => setCrouchActive(c));
+    return () => {
+      unsubSprint();
+      unsubCrouch();
+    };
+  }, [engine]);
+
+  useEffect(() => {
     if (vehicleTelemetry !== null) {
       setCrouchActive(false);
       setSprintActive(false);
-      setAutoSprinting(false);
       engine?.input.setSprintToggled(false);
+      engine?.input.resetCrouch();
       engine?.input.setVirtualJoystick(0, 0);
       setKnobOffset({ x: 0, y: 0 });
       setDynamicRingOffset({ x: 0, y: 0 });
@@ -49,7 +59,6 @@ export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
       lookPointerId.current = null;
       setKnobOffset({ x: 0, y: 0 });
       setDynamicRingOffset({ x: 0, y: 0 });
-      setAutoSprinting(false);
       engine?.input.setVirtualJoystick(0, 0);
     }
   }, [activeModal, engine]);
@@ -81,7 +90,6 @@ export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
 
     const normX = kx / maxRadius;
     const normY = -ky / maxRadius;
-    setAutoSprinting(clamped / maxRadius >= 0.88);
     engine?.input.setVirtualJoystick(normX, normY);
   };
 
@@ -123,7 +131,6 @@ export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
     }
     setKnobOffset({ x: 0, y: 0 });
     setDynamicRingOffset({ x: 0, y: 0 });
-    setAutoSprinting(false);
     engine?.input.setVirtualJoystick(0, 0);
   };
 
@@ -158,7 +165,7 @@ export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
 
   const actionSize = layout.isCompactHeight ? 'w-11 h-11' : 'w-12 h-12';
   const jumpSize = layout.isCompactHeight ? 'w-[54px] h-[54px]' : 'w-14 h-14';
-  const isSprintHighlighted = sprintActive || autoSprinting;
+  const isSprintHighlighted = sprintActive;
 
   return (
     <div
@@ -193,7 +200,7 @@ export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
       >
         <div
           className={`flex items-center justify-center rounded-full border-2 bg-[#14110e]/55 pointer-events-none transition-colors ${
-            autoSprinting ? 'border-[#e6b360]' : 'border-[#f4efe6]/28'
+            sprintActive ? 'border-[#e6b360]' : 'border-[#f4efe6]/28'
           }`}
           style={{
             width: `${joyDiameter}px`,
@@ -203,7 +210,7 @@ export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
         >
           <div
             className={`rounded-full border-2 shadow-lg pointer-events-none ${
-              autoSprinting
+              sprintActive
                 ? 'bg-[#e6b360] border-[#fff7e6]'
                 : 'bg-[#d69f4c]/92 border-[#fff7e6]/75'
             }`}
@@ -234,7 +241,6 @@ export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
           onPointerDown={(e) => {
             e.stopPropagation();
             engine?.input.toggleCrouch();
-            setCrouchActive((v) => !v);
             e.currentTarget.blur();
           }}
           aria-label="انحناء"
@@ -252,9 +258,8 @@ export function MobileTouchControls({ engine }: MobileTouchControlsProps) {
           type="button"
           onPointerDown={(e) => {
             e.stopPropagation();
-            const next = !sprintActive;
+            const next = engine ? engine.input.toggleSprint() : !sprintActive;
             setSprintActive(next);
-            engine?.input.setSprintToggled(next);
             e.currentTarget.blur();
           }}
           aria-label="جري"

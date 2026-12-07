@@ -669,23 +669,43 @@ export function applyAnatomicalSkinWeights(
       b0 = region === 'foot_L' ? 13 : 16;
       w0 = 1;
     } else if (region === 'skirt') {
-      // Flowing Jalabiya/Thobe lower skirt: blends smoothly from Hips (y=0.90) down toward LeftHip/RightHip
-      // so walking steps move the hem with the forward/back legs cleanly
-      const legFollow = THREE.MathUtils.smoothstep(v.y, 0.92, 0.55) * 0.52;
-      if (v.x > 0.025) {
-        b0 = 11; // LeftHip
-        b1 = 0; // Hips
-        w0 = legFollow;
-        w1 = 1 - legFollow;
-      } else if (v.x < -0.025) {
-        b0 = 14; // RightHip
-        b1 = 0; // Hips
-        w0 = legFollow;
-        w1 = 1 - legFollow;
+      // Smooth C1 blend across X and Y so lower robes track both hips & knees without center-seam tearing
+      const leftBlend = THREE.MathUtils.smoothstep(v.x, -0.055, 0.055);
+      const legFollow = THREE.MathUtils.smoothstep(v.y, 0.90, 0.28) * 0.92;
+      const kneeShare =
+        THREE.MathUtils.smoothstep(v.y, L.kneeY + 0.06, 0.28) *
+        Math.abs(leftBlend * 2 - 1) *
+        0.52;
+
+      const leftWeight = legFollow * leftBlend;
+      const rightWeight = legFollow * (1 - leftBlend);
+      const hipsWeight = 1 - legFollow;
+
+      const o = i * 4;
+      if (v.x >= 0) {
+        const lKneeW = leftWeight * kneeShare;
+        const lHipW = leftWeight - lKneeW;
+        skinIndices[o] = 0; // Hips
+        skinIndices[o + 1] = 11; // LeftHip
+        skinIndices[o + 2] = 14; // RightHip
+        skinIndices[o + 3] = 12; // LeftKnee
+        skinWeights[o] = hipsWeight;
+        skinWeights[o + 1] = lHipW;
+        skinWeights[o + 2] = rightWeight;
+        skinWeights[o + 3] = lKneeW;
       } else {
-        b0 = 0;
-        w0 = 1;
+        const rKneeW = rightWeight * kneeShare;
+        const rHipW = rightWeight - rKneeW;
+        skinIndices[o] = 0; // Hips
+        skinIndices[o + 1] = 14; // RightHip
+        skinIndices[o + 2] = 11; // LeftHip
+        skinIndices[o + 3] = 15; // RightKnee
+        skinWeights[o] = hipsWeight;
+        skinWeights[o + 1] = rHipW;
+        skinWeights[o + 2] = leftWeight;
+        skinWeights[o + 3] = rKneeW;
       }
+      continue;
     }
 
     const o = i * 4;
@@ -697,6 +717,51 @@ export function applyAnatomicalSkinWeights(
 
   geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
   geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+  return geo;
+}
+
+export function applySkirtSkinWeights(
+  geo: THREE.BufferGeometry,
+  bottomY = 0.28,
+  topY = 0.90,
+  maxFollow = 0.92
+): THREE.BufferGeometry {
+  applyAnatomicalSkinWeights(geo, 'torso_neck');
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const idxAttr = geo.attributes.skinIndex as THREE.Uint16BufferAttribute;
+  const wAttr = geo.attributes.skinWeight as THREE.Float32BufferAttribute;
+  const L = CANONICAL_LANDMARKS;
+
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y >= topY) continue;
+    const x = pos.getX(i);
+
+    const leftBlend = THREE.MathUtils.smoothstep(x, -0.055, 0.055);
+    const legFollow = THREE.MathUtils.smoothstep(y, topY, bottomY) * maxFollow;
+    const kneeShare =
+      THREE.MathUtils.smoothstep(y, L.kneeY + 0.06, bottomY) *
+      Math.abs(leftBlend * 2 - 1) *
+      0.52;
+
+    const leftWeight = legFollow * leftBlend;
+    const rightWeight = legFollow * (1 - leftBlend);
+    const hipsWeight = 1 - legFollow;
+
+    if (x >= 0) {
+      const lKneeW = leftWeight * kneeShare;
+      const lHipW = leftWeight - lKneeW;
+      idxAttr.setXYZW(i, 0, 11, 14, 12);
+      wAttr.setXYZW(i, hipsWeight, lHipW, rightWeight, lKneeW);
+    } else {
+      const rKneeW = rightWeight * kneeShare;
+      const rHipW = rightWeight - rKneeW;
+      idxAttr.setXYZW(i, 0, 14, 11, 15);
+      wAttr.setXYZW(i, hipsWeight, rHipW, leftWeight, rKneeW);
+    }
+  }
+  idxAttr.needsUpdate = true;
+  wAttr.needsUpdate = true;
   return geo;
 }
 

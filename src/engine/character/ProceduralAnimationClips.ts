@@ -76,9 +76,9 @@ function samplePeriodicCurve(u: number, knots: [number, number][]): number {
   return knots[0][1];
 }
 
-// Idle rest arm adduction angle (lowers A-Pose ~20° arms to natural relaxed sides clear of hips/jalabiya)
-const IDLE_ARM_Z_L = -0.28;
-const IDLE_ARM_Z_R = 0.28;
+// Idle rest arm adduction angle (lowers A-Pose arms naturally by sides clear of hips/jalabiya)
+const IDLE_ARM_Z_L = -0.26;
+const IDLE_ARM_Z_R = 0.26;
 
 let cachedClips: Record<HumanoidClipName, THREE.AnimationClip> | null = null;
 
@@ -114,15 +114,15 @@ function buildWalkClip(): THREE.AnimationClip {
   // Leg sagittal curves for one complete stride cycle (u = 0 is Heel Strike)
   // Remember: Hip rx < 0 swings thigh forward (+Z); rx > 0 extends thigh backward (-Z).
   const hipKnots: [number, number][] = [
-    [0.0, -0.45],   // Heel strike (front)
-    [0.125, -0.22], // Foot flat
+    [0.0, -0.48],   // Heel strike (front)
+    [0.125, -0.23], // Foot flat
     [0.25, 0.02],   // Mid-stance passing vertical
-    [0.375, 0.24],  // Terminal stance
-    [0.48, 0.36],   // Toe-off max extension
+    [0.375, 0.25],  // Terminal stance
+    [0.48, 0.38],   // Toe-off max extension
     [0.625, 0.10],  // Initial swing forward pull
-    [0.75, -0.18],  // Mid-swing
-    [0.88, -0.43],  // Terminal swing reach
-    [1.0, -0.45],   // Loop back to Heel Strike
+    [0.75, -0.19],  // Mid-swing
+    [0.88, -0.46],  // Terminal swing reach
+    [1.0, -0.48],   // Loop back to Heel Strike
   ];
 
   // Knee rx > 0 bends lower leg anatomically backward
@@ -131,9 +131,9 @@ function buildWalkClip(): THREE.AnimationClip {
     [0.09, 0.19],   // Loading response cushion
     [0.25, 0.06],   // Mid-stance support
     [0.40, 0.12],   // Terminal stance before push
-    [0.50, 0.44],   // Toe-off bend begins
-    [0.66, 0.92],   // Mid-swing peak clearance (lifts foot well above ground)
-    [0.82, 0.56],   // Extending forward
+    [0.50, 0.45],   // Toe-off bend begins
+    [0.66, 0.94],   // Mid-swing peak clearance (lifts foot well above ground)
+    [0.82, 0.58],   // Extending forward
     [0.94, 0.10],   // Preparing for heel strike
     [1.0, 0.06],
   ];
@@ -141,9 +141,9 @@ function buildWalkClip(): THREE.AnimationClip {
   // Foot pitch rx: < 0 dorsiflexes toes UP, > 0 plantarflexes toes DOWN
   // During stance (0.08..0.38), foot stays flat against floor: foot_rx ~= -(hip_rx + knee_rx)
   const footKnots: [number, number][] = [
-    [0.0, 0.16],    // Heel strike: toes lifted relative to horizon (-0.45 + 0.06 + 0.16 = -0.23 world pitch)
-    [0.125, 0.03],  // Foot flat (-0.22 + 0.19 + 0.03 = 0.00 flat!)
-    [0.25, -0.08],  // Mid-stance flat (0.02 + 0.06 - 0.08 = 0.00 flat!)
+    [0.0, 0.16],    // Heel strike: toes lifted relative to horizon
+    [0.125, 0.03],  // Foot flat
+    [0.25, -0.08],  // Mid-stance flat
     [0.38, -0.18],  // Terminal stance heel lift, forefoot planted
     [0.50, 0.08],   // Push-off plantarflexion
     [0.66, -0.24],  // Swing dorsiflexion (keeps toes clear of road!)
@@ -151,17 +151,17 @@ function buildWalkClip(): THREE.AnimationClip {
     [1.0, 0.16],
   ];
 
-  // Pelvis vertical trajectory: lowest at double support (0, 0.5), highest at mid-stance (0.25, 0.75)
+  // Pelvis vertical trajectory grounded tightly on stance sole: lowest at double support, highest at mid-stance
   const pelvisYKnots: [number, number][] = [
-    [0.0, 0.872],
-    [0.125, 0.906],
-    [0.25, 0.922],
-    [0.375, 0.898],
-    [0.5, 0.872],
-    [0.625, 0.906],
-    [0.75, 0.922],
-    [0.875, 0.898],
-    [1.0, 0.872],
+    [0.0, 0.868],
+    [0.125, 0.900],
+    [0.25, 0.916],
+    [0.375, 0.892],
+    [0.5, 0.868],
+    [0.625, 0.900],
+    [0.75, 0.916],
+    [0.875, 0.892],
+    [1.0, 0.868],
   ];
 
   const lHand: [number, number, number][] = [];
@@ -203,25 +203,25 @@ function buildWalkClip(): THREE.AnimationClip {
     rKnee.push([rk, 0, 0]);
     rFoot.push([rf, 0, 0]);
 
-    // Natural counter-swinging arms with inward shoulder arc on forward swing & expressive elbow bend
+    // Natural counter-swinging arms relaxed by sides with subtle elbow flex on forward swing
     const armPhase = Math.cos(u * Math.PI * 2);
     const lFwd = Math.max(0, -armPhase);
     const rFwd = Math.max(0, armPhase);
-    const lArmX = 0.44 * armPhase;
-    const rArmX = -0.44 * armPhase;
-    const lArmY = -0.08 * armPhase; // slight inward sweep as left arm swings forward
-    const rArmY = -0.08 * armPhase;
-    const lArmZ = IDLE_ARM_Z_L + 0.03 * lFwd;
-    const rArmZ = IDLE_ARM_Z_R - 0.03 * rFwd;
-    const lElbX = -0.18 - lFwd * 0.44 - Math.sin(u * Math.PI * 4) * 0.03;
-    const rElbX = -0.18 - rFwd * 0.44 + Math.sin(u * Math.PI * 4) * 0.03;
+    const lArmX = 0.42 * armPhase + 0.02;
+    const rArmX = -0.42 * armPhase + 0.02;
+    const lArmY = -0.06 * armPhase;
+    const rArmY = -0.06 * armPhase;
+    const lArmZ = IDLE_ARM_Z_L + 0.02 * lFwd;
+    const rArmZ = IDLE_ARM_Z_R - 0.02 * rFwd;
+    const lElbX = -0.10 - lFwd * 0.34 - Math.sin(u * Math.PI * 4) * 0.02;
+    const rElbX = -0.10 - rFwd * 0.34 + Math.sin(u * Math.PI * 4) * 0.02;
 
     lShoulder.push([lArmX, lArmY, lArmZ]);
     lElbow.push([lElbX, 0, 0]);
-    lHand.push([-0.04 * lFwd, 0, -0.06]);
+    lHand.push([-0.03 * lFwd, 0, -0.05]);
     rShoulder.push([rArmX, rArmY, rArmZ]);
     rElbow.push([rElbX, 0, 0]);
-    rHand.push([-0.04 * rFwd, 0, 0.06]);
+    rHand.push([-0.03 * rFwd, 0, 0.05]);
   }
 
   return new THREE.AnimationClip('walk', duration, [
@@ -302,13 +302,13 @@ function buildRunClip(): THREE.AnimationClip {
   ];
 
   const pelvisYKnots: [number, number][] = [
-    [0.0, 0.875],
-    [0.14, 0.848],  // Lowest compression at mid-stance
-    [0.36, 0.935],  // Highest aerial float apex
-    [0.5, 0.875],
-    [0.64, 0.848],
-    [0.86, 0.935],
-    [1.0, 0.875],
+    [0.0, 0.865],
+    [0.14, 0.842],  // Lowest compression at mid-stance
+    [0.36, 0.918],  // Highest aerial float apex
+    [0.5, 0.865],
+    [0.64, 0.842],
+    [0.86, 0.918],
+    [1.0, 0.865],
   ];
 
   for (let i = 0; i <= STEPS; i++) {
@@ -339,16 +339,16 @@ function buildRunClip(): THREE.AnimationClip {
     const armPhase = Math.cos(u * Math.PI * 2);
     const lFwd = Math.max(0, -armPhase);
     const rFwd = Math.max(0, armPhase);
-    const lArmX = 0.78 * armPhase - 0.08;
-    const rArmX = -0.78 * armPhase - 0.08;
-    const lArmY = -0.14 * armPhase;
-    const rArmY = -0.14 * armPhase;
-    const lElbX = -0.96 - lFwd * 0.42;
-    const rElbX = -0.96 - rFwd * 0.42;
+    const lArmX = 0.78 * armPhase - 0.05;
+    const rArmX = -0.78 * armPhase - 0.05;
+    const lArmY = -0.12 * armPhase;
+    const rArmY = -0.12 * armPhase;
+    const lElbX = -0.84 - lFwd * 0.36;
+    const rElbX = -0.84 - rFwd * 0.36;
 
-    lShoulder.push([lArmX, lArmY, IDLE_ARM_Z_L + 0.04]);
+    lShoulder.push([lArmX, lArmY, IDLE_ARM_Z_L + 0.03]);
     lElbow.push([lElbX, 0, 0]);
-    rShoulder.push([rArmX, rArmY, IDLE_ARM_Z_R - 0.04]);
+    rShoulder.push([rArmX, rArmY, IDLE_ARM_Z_R - 0.03]);
     rElbow.push([rElbX, 0, 0]);
   }
 
@@ -556,18 +556,18 @@ export function getProceduralHumanoidClips(): Record<HumanoidClipName, THREE.Ani
     qTrack('Neck', [0, 1.6, 3.2], [[0, 0, 0], [0.008, 0, 0], [0, 0, 0]]),
     qTrack('Head', [0, 1.6, 3.2], [[0, 0, 0], [-0.01, 0.02, 0], [0, 0, 0]]),
     qTrack('LeftShoulder', [0, 1.6, 3.2], [
-      [-0.02, 0.03, IDLE_ARM_Z_L],
-      [0.01, 0.01, IDLE_ARM_Z_L - 0.018],
-      [-0.02, 0.03, IDLE_ARM_Z_L],
+      [0.02, 0.02, IDLE_ARM_Z_L],
+      [0.04, 0.01, IDLE_ARM_Z_L - 0.014],
+      [0.02, 0.02, IDLE_ARM_Z_L],
     ]),
-    qTrack('LeftElbow', [0, 1.6, 3.2], [[-0.20, 0, 0], [-0.24, 0, 0], [-0.20, 0, 0]]),
+    qTrack('LeftElbow', [0, 1.6, 3.2], [[-0.10, 0, 0], [-0.13, 0, 0], [-0.10, 0, 0]]),
     qTrack('LeftHand', [0, 3.2], [[0, 0, -0.05], [0, 0, -0.05]]),
     qTrack('RightShoulder', [0, 1.6, 3.2], [
-      [-0.02, -0.03, IDLE_ARM_Z_R],
-      [0.01, -0.01, IDLE_ARM_Z_R + 0.018],
-      [-0.02, -0.03, IDLE_ARM_Z_R],
+      [0.02, -0.02, IDLE_ARM_Z_R],
+      [0.04, -0.01, IDLE_ARM_Z_R + 0.014],
+      [0.02, -0.02, IDLE_ARM_Z_R],
     ]),
-    qTrack('RightElbow', [0, 1.6, 3.2], [[-0.20, 0, 0], [-0.24, 0, 0], [-0.20, 0, 0]]),
+    qTrack('RightElbow', [0, 1.6, 3.2], [[-0.10, 0, 0], [-0.13, 0, 0], [-0.10, 0, 0]]),
     qTrack('RightHand', [0, 3.2], [[0, 0, 0.05], [0, 0, 0.05]]),
     qTrack('LeftHip', [0, 3.2], [[0, 0, 0], [0, 0, 0]]),
     qTrack('LeftKnee', [0, 3.2], [[0.02, 0, 0], [0.02, 0, 0]]),
@@ -738,10 +738,10 @@ export function getProceduralHumanoidClips(): Record<HumanoidClipName, THREE.Ani
     qTrack('Chest', [0, 1], [[0.02, 0, 0], [0.02, 0, 0]]),
     qTrack('Neck', [0, 1], [[0, 0, 0], [0, 0, 0]]),
     qTrack('Head', [0, 1], [[0.02, 0, 0], [0.02, 0, 0]]),
-    qTrack('LeftShoulder', [0, 1], [[-0.55, 0, -0.15], [-0.55, 0, -0.15]]),
-    qTrack('LeftElbow', [0, 1], [[-0.65, 0, 0], [-0.65, 0, 0]]),
-    qTrack('RightShoulder', [0, 1], [[-0.55, 0, 0.15], [-0.55, 0, 0.15]]),
-    qTrack('RightElbow', [0, 1], [[-0.65, 0, 0], [-0.65, 0, 0]]),
+    qTrack('LeftShoulder', [0, 1], [[-0.22, 0, -0.34], [-0.22, 0, -0.34]]),
+    qTrack('LeftElbow', [0, 1], [[-0.38, 0, 0], [-0.38, 0, 0]]),
+    qTrack('RightShoulder', [0, 1], [[-0.22, 0, 0.34], [-0.22, 0, 0.34]]),
+    qTrack('RightElbow', [0, 1], [[-0.38, 0, 0], [-0.38, 0, 0]]),
     qTrack('LeftHip', [0, 1], [[-0.45, 0, 0], [-0.45, 0, 0]]),
     qTrack('LeftKnee', [0, 1], [[0.72, 0, 0], [0.72, 0, 0]]),
     qTrack('LeftFoot', [0, 1], [[0.15, 0, 0], [0.15, 0, 0]]),

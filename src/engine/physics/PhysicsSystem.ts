@@ -572,26 +572,8 @@ export class PhysicsSystem {
     let nextY = currentFeet.y + desiredDelta.y;
     let nextZ = currentFeet.z;
 
-    let stepTargetDx = desiredDelta.x;
-    let stepTargetDz = desiredDelta.z;
-
-    if (
-      this.rapierReady &&
-      this.world &&
-      this.controller &&
-      this.playerCollider &&
-      this.playerBody &&
-      (Math.abs(desiredDelta.x) > 1e-5 ||
-        Math.abs(desiredDelta.z) > 1e-5 ||
-        Math.abs(desiredDelta.y) > 1e-4)
-    ) {
-      this.controller.computeColliderMovement(this.playerCollider, desiredDelta);
-      const corrected = this.controller.computedMovement();
-      const pos = this.playerBody.translation();
-      stepTargetDx = pos.x + corrected.x - currentFeet.x;
-      stepTargetDz = pos.z + corrected.z - currentFeet.z;
-      nextY = pos.y - 0.9 + corrected.y;
-    }
+    const stepTargetDx = desiredDelta.x;
+    const stepTargetDz = desiredDelta.z;
 
     const horizDist = Math.hypot(stepTargetDx, stepTargetDz);
     const steps = Math.max(1, Math.min(8, Math.ceil(horizDist / 0.12)));
@@ -665,13 +647,13 @@ export class PhysicsSystem {
 
     const supportY = this.findSupportY(nextX, currentFeet.y, nextZ);
     let grounded = false;
-    if (nextY <= supportY) {
+    if (nextY <= supportY || (desiredDelta.y <= 0.005 && nextY <= supportY + 0.045 && currentFeet.y <= supportY + 0.07)) {
       nextY = supportY;
       grounded = true;
     }
 
     if (this.rapierReady && this.playerBody && this.world) {
-      this.playerBody.setNextKinematicTranslation({ x: nextX, y: nextY + 0.9, z: nextZ });
+      this.playerBody.setTranslation({ x: nextX, y: nextY + 0.9, z: nextZ }, true);
       this.world.step();
     }
 

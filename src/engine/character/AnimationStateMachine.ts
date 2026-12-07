@@ -287,6 +287,7 @@ export class AnimationStateMachine {
   private activeClipKind: HumanoidClipName | null = null;
   private cycleTime = 0;
   private elapsedClock = 0;
+  private airborneTimer = 0;
 
   public getState(): AnimationStateName {
     return this.currentState;
@@ -309,7 +310,10 @@ export class AnimationStateMachine {
       this.currentState = 'EnteringBuildings';
     } else if (ctx.transitionState === 'exiting') {
       this.currentState = 'ExitingBuildings';
-    } else if (!ctx.isGrounded && Math.abs(ctx.verticalVelocity) > 0.55) {
+    } else if (
+      !ctx.isGrounded &&
+      (ctx.verticalVelocity > 0.85 || this.airborneTimer > 0.16)
+    ) {
       this.currentState = 'Jumping';
     } else if (ctx.isSitting) {
       this.currentState = 'Sitting';
@@ -324,13 +328,13 @@ export class AnimationStateMachine {
     } else if (ctx.isCrouching) {
       this.currentState = 'Crouching';
     } else if (
-      ctx.horizontalSpeed > 4.2 ||
-      (this.currentState === 'Running' && ctx.horizontalSpeed > 3.7)
+      ctx.horizontalSpeed > 4.15 ||
+      (this.currentState === 'Running' && ctx.horizontalSpeed > 3.55)
     ) {
       this.currentState = 'Running';
     } else if (
-      ctx.horizontalSpeed > 0.30 ||
-      ((this.currentState === 'Walking' || this.currentState === 'Running') && ctx.horizontalSpeed > 0.18)
+      ctx.horizontalSpeed > 0.25 ||
+      ((this.currentState === 'Walking' || this.currentState === 'Running') && ctx.horizontalSpeed > 0.15)
     ) {
       this.currentState = 'Walking';
     } else if (ctx.horizontalSpeed <= 0.22 && Math.abs(ctx.turnDeltaYaw) > 0.16) {
@@ -406,9 +410,10 @@ export class AnimationStateMachine {
   }
 
   public update(rig: CharacterRig, delta: number, ctx: AnimationContext): AnimationStateName {
-    const state = this.evaluateState(ctx);
     const dt = Math.min(delta, 0.05);
     this.elapsedClock += dt;
+    this.airborneTimer = ctx.isGrounded ? 0 : this.airborneTimer + dt;
+    const state = this.evaluateState(ctx);
 
     let hasActiveBakedClip = false;
 
@@ -460,6 +465,16 @@ export class AnimationStateMachine {
         hasActiveBakedClip = true;
       }
       rig.mixer.update(dt);
+
+      // Cleanly stop any faded-out inactive clips so zero residual weight lingers
+      if (targetKind) {
+        for (const [k, act] of Object.entries(rig.clipActions) as [HumanoidClipName, THREE.AnimationAction | undefined][]) {
+          if (!act || k === targetKind) continue;
+          if (act.isRunning() && act.weight <= 0.0005 && act.getEffectiveWeight() <= 0.0005) {
+            act.stop();
+          }
+        }
+      }
     }
 
     let freq = 2.0;

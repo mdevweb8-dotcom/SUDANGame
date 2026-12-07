@@ -20,6 +20,7 @@ export class CameraSystem {
   private blendFp = 0; // 0 = 3rd person, 1 = 1st person
   private bobTimer = 0;
   private smoothedEyeY = 1.63;
+  private smoothedPivotY = 1.53;
   private hasSmoothedEye = false;
   private inVehicleActive = false;
   private currentFov = 60;
@@ -27,7 +28,7 @@ export class CameraSystem {
   private wallSqueeze1P = false;
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(60, aspect, 0.08, 245);
+    this.camera = new THREE.PerspectiveCamera(60, aspect, 0.18, 245);
   }
 
   public setFarPlane(far: number): void {
@@ -139,7 +140,8 @@ export class CameraSystem {
     isSitting: boolean,
     playerYaw?: number,
     forwardMoveInput = 0,
-    isSleeping = false
+    isSleeping = false,
+    strafeInput = 0
   ): void {
     this.inVehicleActive = false;
     const dt = Math.min(delta, 0.05);
@@ -147,14 +149,15 @@ export class CameraSystem {
       this.manualLookCooldown = Math.max(0, this.manualLookCooldown - dt);
     }
 
-    // Gentle camera assist behind player when moving forward/diagonally on foot and not dragging look
+    // Gentle camera assist behind player ONLY during steady forward movement (prevents diagonal strafe yaw jitter)
     if (
       this.mode === 'third_person' &&
       !isSitting &&
       !isSleeping &&
       playerYaw !== undefined &&
       horizontalSpeed > 1.1 &&
-      forwardMoveInput >= -0.05 &&
+      forwardMoveInput > 0.35 &&
+      Math.abs(strafeInput) < 0.30 &&
       this.manualLookCooldown <= 0
     ) {
       const behindYaw = playerYaw + Math.PI;
@@ -189,11 +192,13 @@ export class CameraSystem {
 
     if (!this.hasSmoothedEye) {
       this.smoothedEyeY = fallbackEyeY;
+      this.smoothedPivotY = fallbackEyeY - 0.10;
       this.hasSmoothedEye = true;
     }
+    this.smoothedPivotY = THREE.MathUtils.damp(this.smoothedPivotY, fallbackEyeY - 0.10, 20, dt);
 
-    // Pivot at character upper shoulder / neck base for 3P orbit
-    _pivot.set(playerPos.x, fallbackEyeY - 0.10, playerPos.z);
+    // Pivot at character upper shoulder / neck base for 3P orbit (damped vertically over micro floor steps)
+    _pivot.set(playerPos.x, this.smoothedPivotY, playerPos.z);
 
     // Compute desired 3P direction and pre-clamp target Y BEFORE raycasting so vertical
     // clamping never steers the camera behind a ceiling, doorway lintel, or floor.
@@ -219,9 +224,11 @@ export class CameraSystem {
 
     const wallPullDist = Math.max(0.32, safeMaxDist - 0.28);
 
-    // Instant pull-in on wall hit (prevents camera trailing inside walls); smooth only when recovering outward
-    if (wallPullDist < this.currentDistance) {
+    // Instant pull-in on significant wall hit while ignoring < 3.5cm whisker micro-oscillation
+    if (wallPullDist < this.currentDistance - 0.035) {
       this.currentDistance = wallPullDist;
+    } else if (wallPullDist < this.currentDistance) {
+      this.currentDistance = THREE.MathUtils.damp(this.currentDistance, wallPullDist, 28, dt);
     } else {
       this.currentDistance = THREE.MathUtils.damp(this.currentDistance, wallPullDist, 10, dt);
     }
@@ -269,9 +276,14 @@ export class CameraSystem {
       bobY = Math.sin(this.bobTimer) * 0.012 * this.blendFp;
     }
 
-    // Hide character head/hair/hat only when camera is at forward eye position (never leave a headless torso at mid-range)
+    // Hide character head/hair/hat only when camera is at forward eye position
     const hideHead = this.blendFp >= 0.5;
     rig.setFirstPersonHeadHidden(hideHead);
+    const desiredNear = hideHead ? 0.08 : 0.18;
+    if (Math.abs(this.camera.near - desiredNear) > 0.01) {
+      this.camera.near = desiredNear;
+      this.camera.updateProjectionMatrix();
+    }
 
     // Maintain >= 0.72m body clearance on the 3P branch so 3P never enters the torso mesh
     const safeTpDist = Math.max(0.72, this.currentDistance);

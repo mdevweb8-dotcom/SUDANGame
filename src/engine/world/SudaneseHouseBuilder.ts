@@ -311,19 +311,25 @@ export class SudaneseHouseBuilder {
       maxZ,
     });
 
-    const yardPad = new THREE.Mesh(new THREE.BoxGeometry(width + 2.0, 0.04, 4.4), floorMat);
-    yardPad.position.set(centerX, 0.005, minZ - 2.2);
+    const yardPad = new THREE.Mesh(new THREE.BoxGeometry(width + 2.0, 0.008, 4.4), floorMat);
+    yardPad.position.set(centerX, 0.006, minZ - 2.2);
     yardPad.receiveShadow = true;
     this.group.add(yardPad);
 
-    const pathMat = new THREE.MeshStandardMaterial({ color: '#8f7d67', roughness: 0.94 });
-    const frontPath = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.04, 6.2), pathMat);
-    frontPath.position.set(centerX, 0.02, 64.5);
+    const pathMat = new THREE.MeshStandardMaterial({
+      color: '#8f7d67',
+      roughness: 0.94,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const frontPath = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.008, 1.48), pathMat);
+    frontPath.position.set(centerX, 0.005, 64.86);
     frontPath.receiveShadow = true;
     this.group.add(frontPath);
 
     // Roof with skylight/rafters opening feel & weathered tin edge (+ camera-blocking collider)
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.4, 0.14, depth + 0.4), roofMat);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.5, 0.16, depth + 0.5), roofMat);
     roof.position.set(centerX, wallH + 0.07, centerZ);
     roof.castShadow = true;
     this.group.add(roof);
@@ -375,18 +381,18 @@ export class SudaneseHouseBuilder {
       }
     };
 
-    // South Back Wall (solid)
-    addWall('house_wall_south', centerX, wallH * 0.5, maxZ, width, wallH, 0.24);
-    // West Bedroom Wall (with high window opening visual frame)
-    addWall('house_wall_west', minX, wallH * 0.5, centerZ, 0.24, wallH, depth);
+    // South Back Wall (solid, full outer corner span)
+    addWall('house_wall_south', centerX, wallH * 0.5, maxZ, width + 0.24, wallH, 0.24);
+    // West Bedroom Wall (slightly inset thickness + tiny corner seat inside front/back walls to prevent pinholes & z-fighting)
+    addWall('house_wall_west', minX, wallH * 0.5, centerZ, 0.236, wallH, depth - 0.22);
     // East Kitchen/Courtyard Wall
-    addWall('house_wall_east', maxX, wallH * 0.5, centerZ, 0.24, wallH, depth);
+    addWall('house_wall_east', maxX, wallH * 0.5, centerZ, 0.236, wallH, depth - 0.22);
 
     // North Front Wall split around 1.44m wide Doorway [-16.72 .. -15.28] for smooth player passage
-    // West Front segment [-21.5 .. -16.72] = 4.78m
-    addWall('house_wall_north_w', -19.11, wallH * 0.5, minZ, 4.78, wallH, 0.24);
-    // East Front segment [-15.28 .. -10.5] = 4.78m
-    addWall('house_wall_north_e', -12.89, wallH * 0.5, minZ, 4.78, wallH, 0.24);
+    // West Front segment [-21.62 .. -16.72] = 4.90m
+    addWall('house_wall_north_w', -19.17, wallH * 0.5, minZ, 4.90, wallH, 0.24);
+    // East Front segment [-15.28 .. -10.38] = 4.90m
+    addWall('house_wall_north_e', -12.83, wallH * 0.5, minZ, 4.90, wallH, 0.24);
     // Lintel above front door (y = 2.25 .. 3.2) blocks camera rays without blocking player walk
     addWall('house_wall_door_lintel', -16.0, 2.725, minZ, 1.48, 0.95, 0.24, false, true);
 
@@ -408,8 +414,8 @@ export class SudaneseHouseBuilder {
       this.group.add(pane);
     }
 
-    // Interior Bedroom Divider Wall at x = -15.8 (z = 75.8..80.5 -> leaves wide 2.3m open doorway at z = 73.5..75.8)
-    addWall('house_wall_divider', -15.8, wallH * 0.5, 78.15, 0.2, wallH, 4.7);
+    // Interior Bedroom Divider Wall at x = -15.8 (z = 75.8..80.38 -> meets back wall inner face cleanly)
+    addWall('house_wall_divider', -15.8, wallH * 0.5, 78.09, 0.2, wallH, 4.58);
 
     // 3. Articulated Wooden Front Door at x = -16.0, z = 70.0 (swings cleanly outward to prevent blocking)
     this.doorPivot.position.set(-16.72, 0.03, minZ);
