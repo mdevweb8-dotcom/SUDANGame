@@ -36,7 +36,9 @@ export type InteractableType =
   | 'shop_boss'
   | 'shop_customer'
   | 'shop_storage_drop'
-  | 'debt_collector';
+  | 'debt_collector'
+  | 'bank_teller'
+  | 'bank_atm';
 
 export interface InteractablePrompt {
   id: string;

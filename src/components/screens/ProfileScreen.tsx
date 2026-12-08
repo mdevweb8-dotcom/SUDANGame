@@ -50,6 +50,14 @@ export function ProfileScreen() {
               <div className="text-xs text-[#b8ae9e] font-mono-num" dir="ltr">
                 @{activePlayer.username} · ID: {activePlayer.playerId}
               </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1.5 text-xs">
+                <span className="rounded-md border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 font-mono text-emerald-300">
+                  الرقم الوطني: {activePlayer.nationalId || 'SDN-000000000'}
+                </span>
+                <span className="rounded-md border border-amber-500/40 bg-amber-950/40 px-2 py-0.5 font-mono text-amber-200">
+                  بنك حسابي: {activePlayer.bankAccount ? `${activePlayer.bankAccount.accountNumber} (${activePlayer.bankAccount.balanceSdg.toLocaleString()} SDG)` : 'غير مفعل'}
+                </span>
+              </div>
               <div className="text-xs text-[#cbbda4] pt-1">
                 تاريخ الإنشاء: {new Date(activePlayer.character.createdAt).toLocaleDateString('ar-EG')} ·
                 عالم الخرطوم المفتوح

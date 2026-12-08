@@ -14,6 +14,13 @@ import { SHOP_SUPPLIER_DELIVERY, SHOP_WORK_CONFIG } from '../src/data/economyCat
 import { CharacterConfig } from '../src/types/character';
 import { createDefaultPolyCustomization, DEFAULT_EQUIPPED_GEAR } from '../src/types/poly';
 import { buildFullClothingPackage } from '../src/engine/character/ProceduralClothing';
+import { SaveSystem } from '../src/engine/save/SaveSystem';
+import {
+  NpcAiSystem,
+  GAME_MINUTES_PER_REAL_SECOND,
+  REAL_MINUTES_PER_GAME_DAY,
+} from '../src/engine/world/NpcAiSystem';
+import { BankBranchBuilder, BANK_BRANCH_BOUNDS } from '../src/engine/world/BankBranchBuilder';
 
 function makeTestCharacterConfig(): CharacterConfig {
   const poly = createDefaultPolyCustomization();
@@ -600,11 +607,227 @@ async function runTestC_HouseAndShop(): Promise<void> {
   console.log('PASS: Test C (House & Shop Integration)');
 }
 
+async function runTestD_NationalIdAndBanking(): Promise<void> {
+  console.log('--- TEST D: Unique National ID, Bank Hesabi & Unified Time ---');
+
+  // 1. Unified Time Scale validation
+  assert.equal(
+    GAME_MINUTES_PER_REAL_SECOND,
+    0.5,
+    'Canonical rate must be 0.5 game minutes per real second (2 real min = 1 game hr)'
+  );
+  assert.equal(
+    REAL_MINUTES_PER_GAME_DAY,
+    48,
+    'Canonical real minutes per game day must be 48'
+  );
+  const timeAi = new NpcAiSystem(540); // 09:00 AM
+  assert.equal(timeAi.getGameTimeMinutes(), 540);
+  timeAi.advanceClock(120); // 120 real seconds = 2 real minutes
+  assert.equal(
+    timeAi.getGameTimeMinutes(),
+    600, // 10:00 AM (+60 minutes)
+    '120 real seconds must advance clock by exactly 60 in-game minutes'
+  );
+
+  // 2. Unique Virtual National ID generation
+  const idSet = new Set<string>();
+  for (let i = 0; i < 50; i++) {
+    const id = SaveSystem.generateUniqueNationalId();
+    assert.match(id, /^SDN-\d{8,11}$/, `Generated National ID (${id}) must match format SDN-XXXXXXXXX`);
+    assert.equal(idSet.has(id), false, `Collision detected in National ID: ${id}`);
+    idSet.add(id);
+  }
+  assert.equal(idSet.size, 50, 'All 50 generated National IDs must be unique');
+
+  // 3. Player Character Migration with National ID & inventory card
+  const rawPlayer = {
+    playerId: 'test_plr_bank_1',
+    username: 'citizen_ahmed',
+    displayName: 'أحمد السوداني',
+    money: 10000,
+    character: makeTestCharacterConfig(),
+  };
+  const migrated = SaveSystem.migratePlayerData(rawPlayer);
+  assert.ok(migrated.nationalId, 'Migrated player must have a valid nationalId');
+  assert.match(migrated.nationalId, /^SDN-\d{8,11}$/);
+  assert.equal(migrated.bankAccount, null, 'New character starts with no bank account');
+
+  const card = migrated.inventory.find((it) => it.id === 'national_card');
+  assert.ok(card, 'Migrated player must have national_card document in inventory');
+  assert.ok(
+    card.nameAr.includes(migrated.nationalId),
+    'national_card nameAr must contain the unique national ID'
+  );
+
+  SaveSystem.savePlayer(migrated);
+
+  // 4. Physical Branch Account Opening Workflow
+  const failTerms = SaveSystem.openBankAccount(
+    migrated.playerId,
+    {
+      fullName: migrated.displayName,
+      nationalId: migrated.nationalId,
+      jobTitle: 'مواطن',
+      residence: 'الخرطوم',
+      initialDepositSdg: 1000,
+      agreedToTerms: false,
+    },
+    1,
+    600
+  );
+  assert.equal(failTerms.ok, false, 'Must reject account opening without agreeing to terms');
+
+  const failId = SaveSystem.openBankAccount(
+    migrated.playerId,
+    {
+      fullName: migrated.displayName,
+      nationalId: 'SDN-999999999',
+      jobTitle: 'مواطن',
+      residence: 'الخرطوم',
+      initialDepositSdg: 1000,
+      agreedToTerms: true,
+    },
+    1,
+    600
+  );
+  assert.equal(failId.ok, false, 'Must reject account opening with mismatched National ID');
+
+  const openRes = SaveSystem.openBankAccount(
+    migrated.playerId,
+    {
+      fullName: migrated.displayName,
+      nationalId: migrated.nationalId,
+      jobTitle: 'مواطن',
+      residence: 'الخرطوم',
+      initialDepositSdg: 2000,
+      agreedToTerms: true,
+    },
+    1,
+    600
+  );
+  assert.equal(openRes.ok, true, `Account opening failed: ${openRes.ok ? '' : (openRes as { errorAr: string }).errorAr}`);
+  if (!openRes.ok) return;
+
+  const account = openRes.account;
+  assert.match(account.accountNumber, /^HSB-\d{9,11}$/, 'Bank account number must match HSB-XXXXXXXXXX');
+  assert.equal(account.balanceSdg, 2000, 'Initial balance must equal initial deposit');
+  assert.equal(account.transactions.length, 1, 'Initial deposit transaction must be recorded');
+  assert.equal(account.transactions[0].type, 'initial_deposit');
+  assert.equal(openRes.updatedPlayer.money, 8000, 'Cash on hand must decrease by initial deposit');
+
+  const dupRes = SaveSystem.openBankAccount(
+    migrated.playerId,
+    {
+      fullName: migrated.displayName,
+      nationalId: migrated.nationalId,
+      jobTitle: 'مواطن',
+      residence: 'الخرطوم',
+      initialDepositSdg: 500,
+      agreedToTerms: true,
+    },
+    1,
+    610
+  );
+  assert.equal(dupRes.ok, false, 'Bank policy must prevent duplicate account opening');
+
+  // 5. Cash Deposit
+  const depRes = SaveSystem.executeBankDeposit(migrated.playerId, 3000, 1, 620);
+  assert.equal(depRes.ok, true, `Deposit failed: ${depRes.ok ? '' : (depRes as { errorAr: string }).errorAr}`);
+  if (!depRes.ok) return;
+  assert.equal(depRes.account.balanceSdg, 5000, 'Balance after deposit must be 2000 + 3000 = 5000 SDG');
+  assert.equal(depRes.cashAfter, 5000, 'Cash after deposit must be 8000 - 3000 = 5000 SDG');
+  assert.equal(depRes.account.transactions[0].type, 'deposit');
+
+  // 6. Cash Withdrawal with Overdraft Prevention
+  const overdrawRes = SaveSystem.executeBankWithdrawal(migrated.playerId, 999999, 1, 630);
+  assert.equal(overdrawRes.ok, false, 'Must prevent overdraft / negative balance');
+
+  const wthRes = SaveSystem.executeBankWithdrawal(migrated.playerId, 1500, 1, 630);
+  assert.equal(wthRes.ok, true, `Withdrawal failed: ${wthRes.ok ? '' : (wthRes as { errorAr: string }).errorAr}`);
+  if (!wthRes.ok) return;
+  assert.equal(wthRes.account.balanceSdg, 3500, 'Balance after withdrawal must be 5000 - 1500 = 3500 SDG');
+  assert.equal(wthRes.cashAfter, 6500, 'Cash after withdrawal must be 5000 + 1500 = 6500 SDG');
+  assert.equal(wthRes.account.transactions[0].type, 'withdrawal');
+
+  // 7. Inter-account Transfer
+  const trfMerchant = SaveSystem.executeBankTransfer(
+    migrated.playerId,
+    'HSB-1002003001',
+    1000,
+    1,
+    640,
+    'تسوية بضائع دكان السوق'
+  );
+  assert.equal(trfMerchant.ok, true, `Transfer to merchant failed: ${trfMerchant.ok ? '' : (trfMerchant as { errorAr: string }).errorAr}`);
+  if (!trfMerchant.ok) return;
+  assert.equal(trfMerchant.account.balanceSdg, 2500, 'Balance after transfer must be 3500 - 1000 = 2500 SDG');
+  assert.equal(trfMerchant.account.transactions[0].type, 'transfer_out');
+
+  const secondPlayer = SaveSystem.migratePlayerData({
+    playerId: 'test_plr_bank_2',
+    username: 'citizen_omer',
+    displayName: 'عمر التاجر',
+    money: 5000,
+    character: makeTestCharacterConfig(),
+  });
+  SaveSystem.savePlayer(secondPlayer);
+  const openSecond = SaveSystem.openBankAccount(
+    secondPlayer.playerId,
+    {
+      fullName: secondPlayer.displayName,
+      nationalId: secondPlayer.nationalId!,
+      jobTitle: 'تاجر',
+      residence: 'الخرطوم',
+      initialDepositSdg: 1000,
+      agreedToTerms: true,
+    },
+    1,
+    650
+  );
+  assert.equal(openSecond.ok, true);
+  if (!openSecond.ok) return;
+
+  const trfPlayer = SaveSystem.executeBankTransfer(
+    migrated.playerId,
+    openSecond.account.accountNumber,
+    1500,
+    1,
+    660,
+    'سلفة تجارية'
+  );
+  assert.equal(trfPlayer.ok, true, `Transfer to player failed: ${trfPlayer.ok ? '' : (trfPlayer as { errorAr: string }).errorAr}`);
+  if (!trfPlayer.ok) return;
+  assert.equal(trfPlayer.account.balanceSdg, 1000, 'Sender balance must be 2500 - 1500 = 1000 SDG');
+
+  const recipientLookup = SaveSystem.getAllPlayers().find((p) => p.playerId === secondPlayer.playerId);
+  assert.ok(recipientLookup?.bankAccount);
+  assert.equal(recipientLookup.bankAccount.balanceSdg, 2500, 'Recipient balance must be 1000 + 1500 = 2500 SDG');
+  assert.equal(recipientLookup.bankAccount.transactions[0].type, 'transfer_in');
+
+  // 8. 3D Bank Hesabi Branch Structure Validation
+  const physics = new PhysicsSystem();
+  const interactions = new InteractionSystem();
+  const assets = new AssetManager();
+  const bankBranch = new BankBranchBuilder(assets, physics, interactions);
+  const charBuilder = new CharacterBuilder(assets);
+  await bankBranch.buildAsync(charBuilder);
+
+  assert.ok(bankBranch.group.children.length > 5, 'Bank branch 3D group must contain architecture and props');
+  assert.equal(interactions.getById('bank_branch_teller')?.type, 'bank_teller');
+  assert.equal(interactions.getById('bank_branch_atm')?.type, 'bank_atm');
+
+  bankBranch.dispose();
+  physics.dispose();
+  console.log('PASS: Test D (Unique National ID, Bank Hesabi & Unified Time)');
+}
+
 async function main() {
   await runTestA_Camera();
   await runTestB_Character();
   await runTestC_HouseAndShop();
-  console.log('ALL AUTOMATED ENGINE CHECKS (A, B, C) PASSED!');
+  await runTestD_NationalIdAndBanking();
+  console.log('ALL AUTOMATED ENGINE CHECKS (A, B, C, D) PASSED!');
 }
 
 main().catch((err) => {

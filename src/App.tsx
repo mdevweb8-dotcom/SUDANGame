@@ -30,6 +30,8 @@ import { ShopBossModal } from './components/screens/ShopBossModal';
 import { ShopSupplierModal } from './components/screens/ShopSupplierModal';
 import { ShopRegisterModal } from './components/screens/ShopRegisterModal';
 import { DebtPaymentModal } from './components/screens/DebtPaymentModal';
+import { BankBranchModal } from './components/screens/BankBranchModal';
+import { SmartphoneModal } from './components/screens/SmartphoneModal';
 
 if (typeof window !== 'undefined') {
   (window as unknown as { __GAME_STORE__?: typeof useGameStore }).__GAME_STORE__ = useGameStore;
@@ -118,6 +120,9 @@ export default function App() {
       {activeModal === 'npcDialogue' && <NpcDialogueModal engine={engine} />}
       {activeModal === 'multiplayer' && <MultiplayerModal engine={engine} />}
       {activeModal === 'whatsapp' && <WhatsAppModal engine={engine} />}
+      {activeModal === 'smartphone' && <SmartphoneModal engine={engine} />}
+      {activeModal === 'bankBranch' && <BankBranchModal engine={engine} mode="branch" />}
+      {activeModal === 'bankAtm' && <BankBranchModal engine={engine} mode="atm" />}
       {activeModal === 'characterTest' && <CharacterTestStudioModal />}
       {activeModal === 'shopSalary' && <ShopSalaryModal />}
       {activeModal === 'shopCustomer' && <ShopCustomerModal />}

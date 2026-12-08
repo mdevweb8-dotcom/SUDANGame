@@ -1,4 +1,5 @@
 import { CharacterConfig } from './character';
+import { BankAccountData } from './bank';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
@@ -168,6 +169,8 @@ export interface PlayerData {
   playerId: string;
   username: string;
   displayName: string;
+  nationalId?: string; // Virtual Unique National ID: SDN-XXXXXXXXX
+  bankAccount?: BankAccountData | null; // Linked Bank Hesabi Account
   character: CharacterConfig;
   level: number;
   xp: number;

@@ -30,6 +30,10 @@ export interface NpcBrainProfile {
   dialogueOptions: NpcDialogueChoice[];
 }
 
+// Unified Game Time System: 2 real minutes = 1 in-game hour (1 in-game day = 48 real minutes)
+export const GAME_MINUTES_PER_REAL_SECOND = 0.5;
+export const REAL_MINUTES_PER_GAME_DAY = 48;
+
 export function formatGameClockAr(minutesOfDay: number): string {
   const m = ((Math.floor(minutesOfDay) % 1440) + 1440) % 1440;
   const hh = Math.floor(m / 60);
@@ -213,7 +217,8 @@ export class NpcAiSystem {
   }
 
   public advanceClock(deltaSeconds: number): number {
-    this.gameTimeMinutes = (this.gameTimeMinutes + deltaSeconds * 0.5) % 1440;
+    this.gameTimeMinutes =
+      (this.gameTimeMinutes + deltaSeconds * GAME_MINUTES_PER_REAL_SECOND) % 1440;
     return this.gameTimeMinutes;
   }
 

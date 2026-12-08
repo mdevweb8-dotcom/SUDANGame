@@ -10,6 +10,7 @@ import { GraphicsQuality } from '../../types/player';
 import { SudaneseHouseBuilder, HOUSE_WORLD_BOUNDS } from './SudaneseHouseBuilder';
 import { HOUSE_ROUTINE_CONFIG } from '../../data/economyCatalog';
 import { SouqShopBuilder, SOUQ_SHOP_BOUNDS } from './SouqShopBuilder';
+import { BankBranchBuilder, BANK_BRANCH_BOUNDS } from './BankBranchBuilder';
 import { CharacterBuilder } from '../character/CharacterBuilder';
 
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -52,6 +53,7 @@ export class WorldSystem {
   public readonly vehicles: VehicleSystem;
   public readonly house: SudaneseHouseBuilder;
   public readonly shop: SouqShopBuilder;
+  public readonly bank: BankBranchBuilder;
 
   private nileUniforms = { uTime: { value: 0 } };
   private carryCrateMesh: THREE.Group | null = null;
@@ -75,11 +77,13 @@ export class WorldSystem {
     this.vehicles = new VehicleSystem(physics);
     this.house = new SudaneseHouseBuilder(physics, interactions, quality === 'low' || isSoftwareGl);
     this.shop = new SouqShopBuilder(physics, interactions, quality === 'low' || isSoftwareGl);
+    this.bank = new BankBranchBuilder(assets, physics, interactions);
     this.vehicles.traffic.setLowPowerMode(quality === 'low' || isSoftwareGl);
     this.group.add(this.buildings.group);
     this.group.add(this.vehicles.group);
     this.group.add(this.house.group);
     this.group.add(this.shop.group);
+    this.group.add(this.bank.group);
   }
 
   public setQuality(quality: GraphicsQuality): void {
@@ -110,6 +114,14 @@ export class WorldSystem {
       z <= SOUQ_SHOP_BOUNDS.maxZ + 1.0
     ) {
       return 'السوق الشعبي — بقالة وبرادات الحاج بابكر';
+    }
+    if (
+      x >= BANK_BRANCH_BOUNDS.minX - 1.0 &&
+      x <= BANK_BRANCH_BOUNDS.maxX + 1.0 &&
+      z >= BANK_BRANCH_BOUNDS.minZ - 1.0 &&
+      z <= BANK_BRANCH_BOUNDS.maxZ + 1.0
+    ) {
+      return 'فرع بنك حسابي الرئيسي — الخرطوم';
     }
     if (z < -14) return 'كورنيش النيل — الخرطوم';
     if (z < -2) return 'شارع النيل الرئيسي';
@@ -143,10 +155,11 @@ export class WorldSystem {
     this.chunks[2].loaded = true;
 
     await this.yieldFrame();
-    onProgress('تجهيز المارة وسكان الخرطوم والمنزل ودكان السوق الشعبي...', 92);
+    onProgress('تجهيز المارة وسكان الخرطوم والمنزل ودكان السوق وبنك حسابي...', 92);
     this.house.build();
     const charBuilder = new CharacterBuilder(this.assets);
     await this.shop.buildAsync(charBuilder);
+    await this.bank.buildAsync(charBuilder);
     this.buildings.spawnStreetNpcSquad();
     this.buildInteractiveCargoProp();
     this.chunks[3].loaded = true;
@@ -940,6 +953,7 @@ export class WorldSystem {
       playerOrVehiclePos
     );
     this.shop.update(delta, elapsed, isNight, playerOrVehiclePos);
+    this.bank.update(delta, playerOrVehiclePos);
     this.vehicles.update(delta, playerOrVehiclePos, isNight);
 
     // Sync moving dynamic obstacles (traffic vehicles + patrolling street NPCs) for solid collision
@@ -952,6 +966,7 @@ export class WorldSystem {
   public dispose(): void {
     this.buildings.dispose();
     this.shop.dispose();
+    this.bank.dispose();
     const disposedGeos = new Set<THREE.BufferGeometry>();
     const disposedMats = new Set<THREE.Material>();
     this.group.traverse((obj) => {

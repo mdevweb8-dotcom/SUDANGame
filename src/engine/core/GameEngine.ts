@@ -1268,6 +1268,21 @@ export class GameEngine {
       store.openDebtModal();
       return;
     }
+
+    if (prompt.type === 'bank_teller') {
+      this.talkingTimer = 2.5;
+      this.faceWorldPoint(prompt.worldPosition);
+      this.audio.playUiClick();
+      store.setActiveModal('bankBranch');
+      return;
+    }
+
+    if (prompt.type === 'bank_atm') {
+      this.faceWorldPoint(prompt.worldPosition);
+      this.audio.playUiClick();
+      store.setActiveModal('bankAtm');
+      return;
+    }
   }
 
   private tick = (): void => {

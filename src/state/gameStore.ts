@@ -73,7 +73,10 @@ export type ActiveModal =
   | 'shopCustomer'
   | 'shopBoss'
   | 'shopSupplier'
-  | 'shopRegister';
+  | 'shopRegister'
+  | 'bankBranch'
+  | 'bankAtm'
+  | 'smartphone';
 
 export function computeInventoryWeightKg(items: InventoryItem[]): number {
   return Number(
