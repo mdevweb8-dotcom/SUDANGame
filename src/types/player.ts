@@ -1,5 +1,6 @@
 import { CharacterConfig } from './character';
 import { BankAccountData } from './bank';
+import { CarryableWorldObjectState, ShopState } from './shop';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
@@ -64,7 +65,7 @@ export interface AchievementRecord {
   unlockedAt: string;
 }
 
-export const SAVE_SCHEMA_VERSION = 4;
+export const SAVE_SCHEMA_VERSION = 5;
 export const INVENTORY_MAX_WEIGHT_KG = 35;
 
 export interface JobApplicationRecord {
@@ -162,6 +163,7 @@ export interface ShopWorkProgress {
   bossTrustScore: number;
   dailySalaryClaimed: boolean;
   lastWorkedDay: number;
+  shopState?: ShopState;
 }
 
 export interface PlayerData {
@@ -182,6 +184,7 @@ export interface PlayerData {
   vitals?: PlayerVitalsSave;
   phoneData?: PlayerPhoneState;
   shopWork?: ShopWorkProgress;
+  carryableObjects?: CarryableWorldObjectState[];
   inventory: InventoryItem[];
   clothing: string[]; // Unlocked clothing IDs
   ownedVehicles: OwnedVehicle[];

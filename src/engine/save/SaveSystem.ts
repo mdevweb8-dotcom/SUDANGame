@@ -15,6 +15,9 @@ import {
 import { CharacterConfig } from '../../types/character';
 import { PolyEditorCustomization } from '../../types/poly';
 import { GAME_START_DEFAULTS } from '../../data/economyCatalog';
+import { DEFAULT_CARRYABLE_WORLD_OBJECTS } from '../../data/shopCatalog';
+import { CarryableWorldObjectState } from '../../types/shop';
+import { ShopInventoryManager } from '../world/ShopInventoryManager';
 
 export const MY_SUDAN_CHARACTER_KEY = 'mySudanCharacter';
 const STORAGE_ACCOUNTS_KEY = 'sudan_life_rp_accounts_v1';
@@ -185,6 +188,32 @@ export class SaveSystem {
       this.registerBankAccountNumber(bankAccount.accountNumber);
     }
 
+    const migratedShopState = ShopInventoryManager.ensureMigratedShopState(
+      raw.shopWork?.shopState
+    );
+    const totalShopStockUnits = ShopInventoryManager.getTotalShopStockUnits(migratedShopState);
+
+    const savedCarryMap = new Map<string, Partial<CarryableWorldObjectState>>();
+    if (Array.isArray(raw.carryableObjects)) {
+      for (const c of raw.carryableObjects) {
+        if (c && typeof c.id === 'string') {
+          savedCarryMap.set(c.id, c);
+        }
+      }
+    }
+    const migratedCarryables: CarryableWorldObjectState[] = DEFAULT_CARRYABLE_WORLD_OBJECTS.map((def) => {
+      const saved = savedCarryMap.get(def.id);
+      if (!saved) return { ...def };
+      return {
+        ...def,
+        x: typeof saved.x === 'number' && Number.isFinite(saved.x) ? saved.x : def.x,
+        y: typeof saved.y === 'number' && Number.isFinite(saved.y) ? saved.y : def.y,
+        z: typeof saved.z === 'number' && Number.isFinite(saved.z) ? saved.z : def.z,
+        yaw: typeof saved.yaw === 'number' && Number.isFinite(saved.yaw) ? saved.yaw : def.yaw,
+        zoneAr: typeof saved.zoneAr === 'string' && saved.zoneAr ? saved.zoneAr : def.zoneAr,
+      };
+    });
+
     return {
       saveVersion: SAVE_SCHEMA_VERSION,
       playerId: raw.playerId || `plr_${Date.now().toString(36)}`,
@@ -264,10 +293,7 @@ export class SaveSystem {
           typeof raw.shopWork?.shopRecordedSalesSdg === 'number'
             ? raw.shopWork.shopRecordedSalesSdg
             : 0,
-        shopStockUnits:
-          typeof raw.shopWork?.shopStockUnits === 'number'
-            ? raw.shopWork.shopStockUnits
-            : 12,
+        shopStockUnits: totalShopStockUnits,
         auditedRegister: Boolean(raw.shopWork?.auditedRegister),
         accountingAccurate: Boolean(raw.shopWork?.accountingAccurate),
         evaluationLog: Array.isArray(raw.shopWork?.evaluationLog)
@@ -282,7 +308,9 @@ export class SaveSystem {
         bossTrustScore: typeof raw.shopWork?.bossTrustScore === 'number' ? raw.shopWork.bossTrustScore : 75,
         dailySalaryClaimed: Boolean(raw.shopWork?.dailySalaryClaimed),
         lastWorkedDay: typeof raw.shopWork?.lastWorkedDay === 'number' ? raw.shopWork.lastWorkedDay : 0,
+        shopState: migratedShopState,
       },
+      carryableObjects: migratedCarryables,
       inventory: (() => {
         const rawInv = Array.isArray(raw.inventory)
           ? raw.inventory.filter((item) => item.category !== ('furniture' as string))

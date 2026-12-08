@@ -51,7 +51,8 @@ export class InteractionSystem {
   public findNearest(
     playerPos: THREE.Vector3,
     isSitting: boolean,
-    isCarrying: boolean
+    isCarrying: boolean,
+    carriedPrompt?: { labelAr: string; actionLabelAr: string } | null
   ): InteractablePrompt | null {
     if (isSitting) {
       return {
@@ -66,9 +67,9 @@ export class InteractionSystem {
     if (isCarrying) {
       return {
         id: 'action_drop_crate',
-        type: 'carry_crate',
-        labelAr: 'تحمل صندوق بضائع',
-        actionLabelAr: 'وضع الصندوق',
+        type: 'carryable_object',
+        labelAr: carriedPrompt?.labelAr ?? 'تحمل غرضاً',
+        actionLabelAr: carriedPrompt?.actionLabelAr ?? 'وضع الغرض',
         worldPosition: playerPos.clone(),
       };
     }

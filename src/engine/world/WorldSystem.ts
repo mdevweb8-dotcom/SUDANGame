@@ -11,6 +11,7 @@ import { SudaneseHouseBuilder, HOUSE_WORLD_BOUNDS } from './SudaneseHouseBuilder
 import { HOUSE_ROUTINE_CONFIG } from '../../data/economyCatalog';
 import { SouqShopBuilder, SOUQ_SHOP_BOUNDS } from './SouqShopBuilder';
 import { BankBranchBuilder, BANK_BRANCH_BOUNDS } from './BankBranchBuilder';
+import { CarryableWorldSystem } from './CarryableWorldSystem';
 import { CharacterBuilder } from '../character/CharacterBuilder';
 
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -54,9 +55,10 @@ export class WorldSystem {
   public readonly house: SudaneseHouseBuilder;
   public readonly shop: SouqShopBuilder;
   public readonly bank: BankBranchBuilder;
+  public readonly carryables: CarryableWorldSystem;
 
   private nileUniforms = { uTime: { value: 0 } };
-  private carryCrateMesh: THREE.Group | null = null;
+  private lampGlowMat: THREE.MeshStandardMaterial | null = null;
   private dynamicObstaclesScratch: DynamicObstacle[] = [];
   private chunks: WorldZoneChunk[] = [
     { id: 'corniche', nameAr: 'كورنيش النيل — الخرطوم', center: new THREE.Vector3(0, 0, -20), radius: 60, loaded: false },
@@ -78,12 +80,14 @@ export class WorldSystem {
     this.house = new SudaneseHouseBuilder(physics, interactions, quality === 'low' || isSoftwareGl);
     this.shop = new SouqShopBuilder(physics, interactions, quality === 'low' || isSoftwareGl);
     this.bank = new BankBranchBuilder(assets, physics, interactions);
+    this.carryables = new CarryableWorldSystem(physics, interactions);
     this.vehicles.traffic.setLowPowerMode(quality === 'low' || isSoftwareGl);
     this.group.add(this.buildings.group);
     this.group.add(this.vehicles.group);
     this.group.add(this.house.group);
     this.group.add(this.shop.group);
     this.group.add(this.bank.group);
+    this.group.add(this.carryables.group);
   }
 
   public setQuality(quality: GraphicsQuality): void {
@@ -161,7 +165,7 @@ export class WorldSystem {
     await this.shop.buildAsync(charBuilder);
     await this.bank.buildAsync(charBuilder);
     this.buildings.spawnStreetNpcSquad();
-    this.buildInteractiveCargoProp();
+    this.carryables.initialize();
     this.chunks[3].loaded = true;
 
     onProgress('اكتمل تجهيز مدينة الخرطوم!', 100);
@@ -624,6 +628,7 @@ export class WorldSystem {
       emissiveIntensity: 0.65,
       roughness: 0.2,
     });
+    this.lampGlowMat = lampGlowMat;
     const lampXs: number[] = [];
     for (let lx = -48; lx <= 48; lx += 16) lampXs.push(lx);
 
@@ -893,47 +898,6 @@ export class WorldSystem {
     this.group.add(canopies);
   }
 
-  private buildInteractiveCargoProp(): void {
-    const crate = new THREE.Group();
-    const cx = 6.2;
-    const cz = 12.0;
-    crate.position.set(cx, 0, cz);
-    const crateWood = new THREE.MeshStandardMaterial({ color: '#a87644', roughness: 0.85 });
-    const crateStrap = new THREE.MeshStandardMaterial({ color: '#332e2a', roughness: 0.5, metalness: 0.5 });
-
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.42, 0.45), crateWood);
-    box.position.y = 0.21;
-    box.castShadow = true;
-    crate.add(box);
-    const band = new THREE.Mesh(new THREE.BoxGeometry(0.57, 0.08, 0.47), crateStrap);
-    band.position.y = 0.21;
-    crate.add(band);
-
-    this.carryCrateMesh = crate;
-    this.group.add(crate);
-
-    this.interactions.register({
-      id: 'crate_market_1',
-      type: 'carry_crate',
-      labelAr: 'صندوق بضائع النيل',
-      actionLabelAr: 'حمل الصندوق',
-      position: new THREE.Vector3(cx, 0, cz),
-      radius: 2.2,
-      meshRef: crate,
-    });
-  }
-
-  public setWorldCrateVisible(visible: boolean, dropPos?: { x: number; z: number }): void {
-    if (!this.carryCrateMesh) return;
-    this.carryCrateMesh.visible = visible;
-    if (visible && dropPos) {
-      this.carryCrateMesh.position.set(dropPos.x, 0, dropPos.z);
-      const item = this.interactions.getById('crate_market_1');
-      if (item) {
-        item.position.set(dropPos.x, 0, dropPos.z);
-      }
-    }
-  }
 
   public update(
     elapsed: number,
@@ -945,6 +909,9 @@ export class WorldSystem {
 
     const mins = this.buildings.npcAi.getGameTimeMinutes();
     const isNight = mins < 345 || mins >= 1110;
+    if (this.lampGlowMat) {
+      this.lampGlowMat.emissiveIntensity = isNight ? 2.2 : 0.35;
+    }
     this.house.update(
       delta,
       elapsed,
@@ -964,6 +931,7 @@ export class WorldSystem {
   }
 
   public dispose(): void {
+    this.carryables.clear();
     this.buildings.dispose();
     this.shop.dispose();
     this.bank.dispose();

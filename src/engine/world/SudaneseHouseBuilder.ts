@@ -354,6 +354,8 @@ export class SudaneseHouseBuilder {
   private steamPuffs: THREE.Mesh[] = [];
   private interiorLampLight: THREE.PointLight | null = null;
   private interiorBulbMat!: THREE.MeshStandardMaterial;
+  private lightsOn = true;
+  private lightSwitchLedMat!: THREE.MeshStandardMaterial;
 
   private hasMilkInFridge = true;
   private hasBreadInFridge = true;
@@ -578,6 +580,32 @@ export class SudaneseHouseBuilder {
       this.interiorLampLight.position.set(-14.0, 2.55, 76.2);
       this.interiorGroup.add(this.interiorLampLight);
     }
+
+    // House light switch near the front door (inside wall)
+    this.lightSwitchLedMat = new THREE.MeshStandardMaterial({
+      color: '#10b981',
+      emissive: '#10b981',
+      emissiveIntensity: 0.8,
+      roughness: 0.3,
+    });
+    const switchBox = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 0.04), getHouseStdMat('#334155', 0.5));
+    switchBox.position.set(-15.4, 1.35, minZ + 0.35);
+    freezeHouseStatic(switchBox);
+    this.interiorGroup.add(switchBox);
+
+    const switchLed = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.06), this.lightSwitchLedMat);
+    switchLed.position.set(-15.4, 1.35, minZ + 0.37);
+    freezeHouseStatic(switchLed);
+    this.interiorGroup.add(switchLed);
+
+    this.interactions.register({
+      id: 'house_light_switch',
+      type: 'house_light_switch',
+      labelAr: 'مفتاح إنارة المنزل',
+      actionLabelAr: 'إطفاء إنارة المنزل',
+      position: new THREE.Vector3(-15.4, 1.35, minZ + 0.5),
+      radius: 1.8,
+    });
 
     // 4. BEDROOM: Old Sudanese Bed (عنقريب) + Simple Ceiling Fan
     this.buildBedroomSection(trimWoodMat, metalMat);
@@ -1034,6 +1062,19 @@ export class SudaneseHouseBuilder {
     return this.doorOpen;
   }
 
+  public toggleLights(): boolean {
+    this.lightsOn = !this.lightsOn;
+    this.interactions.updateLabel(
+      'house_light_switch',
+      this.lightsOn ? 'إطفاء إنارة المنزل' : 'تشغيل إنارة المنزل'
+    );
+    if (this.lightSwitchLedMat) {
+      this.lightSwitchLedMat.color.set(this.lightsOn ? '#10b981' : '#ef4444');
+      this.lightSwitchLedMat.emissive.set(this.lightsOn ? '#10b981' : '#ef4444');
+    }
+    return this.lightsOn;
+  }
+
   private syncDoorCollider(): void {
     if (this.doorOpen) {
       this.physics.removeStaticBox('house_front_door_col');
@@ -1297,11 +1338,11 @@ export class SudaneseHouseBuilder {
     }
     this.fridgeInteriorLightMat.emissiveIntensity = this.fridgeOpen ? 1.1 : 0.08;
 
-    // Interior bulb intensity adapts smoothly at night vs day
+    // Interior bulb intensity adapts smoothly at night vs day (controlled by lightsOn switch)
     if (this.interiorLampLight) {
-      this.interiorLampLight.intensity = isNight ? 2.5 : 1.15;
+      this.interiorLampLight.intensity = !this.lightsOn ? 0 : (isNight ? 2.5 : 1.15);
     }
-    this.interiorBulbMat.emissiveIntensity = isNight ? 1.25 : 0.55;
+    this.interiorBulbMat.emissiveIntensity = !this.lightsOn ? 0 : (isNight ? 1.25 : 0.55);
 
     // Wudu flowing water shimmer
     if (this.wuduWaterStream?.visible) {

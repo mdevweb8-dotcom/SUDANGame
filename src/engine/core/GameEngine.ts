@@ -267,6 +267,7 @@ export class GameEngine {
     this.world.house.attachHandPropsToRig(this.playerRig);
     this.world.house.setHeldItemVisual(store.heldKitchenItem);
     this.world.shop.syncFromProgress(store.shopWork, store.heldKitchenItem);
+    this.world.carryables.syncFromStates(store.carryableObjects);
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.rotation.y = this.playerYaw;
     this.rendering.scene.add(this.playerRig.root);
@@ -482,6 +483,7 @@ export class GameEngine {
     this.playerRig = nextRig;
     this.world.house.attachHandPropsToRig(nextRig);
     this.world.house.setHeldItemVisual(useGameStore.getState().heldKitchenItem);
+    this.world.carryables.reattachActiveCarryToRig(nextRig);
     if (activeVeh) {
       const seat = this.world.vehicles.controller.getSeatWorldTransform(activeVeh);
       this.playerRig.root.position.copy(seat.localOffset);
@@ -792,12 +794,41 @@ export class GameEngine {
     }
 
     if (prompt.id === 'action_drop_crate' && this.isCarrying) {
+      let dropX = this.playerPos.x + Math.sin(this.playerYaw) * 0.92;
+      let dropZ = this.playerPos.z + Math.cos(this.playerYaw) * 0.92;
+      const inHouse =
+        dropX >= HOUSE_WORLD_BOUNDS.minX &&
+        dropX <= HOUSE_WORLD_BOUNDS.maxX &&
+        dropZ >= HOUSE_WORLD_BOUNDS.minZ &&
+        dropZ <= HOUSE_WORLD_BOUNDS.maxZ;
+      const inShop =
+        dropX >= SOUQ_SHOP_BOUNDS.minX &&
+        dropX <= SOUQ_SHOP_BOUNDS.maxX &&
+        dropZ >= SOUQ_SHOP_BOUNDS.minZ &&
+        dropZ <= SOUQ_SHOP_BOUNDS.maxZ;
+      const onShopApron =
+        dropX >= SOUQ_SHOP_BOUNDS.minX - 1.0 &&
+        dropX <= SOUQ_SHOP_BOUNDS.maxX + 1.0 &&
+        dropZ >= SOUQ_SHOP_BOUNDS.minZ - 3.8 &&
+        dropZ < SOUQ_SHOP_BOUNDS.minZ;
+      const dropY = inHouse || inShop ? 0.03 : onShopApron ? 0.025 : 0;
+
+      if (!this.physics.isPositionClear(dropX, dropY, dropZ, 0.28)) {
+        const cleared = this.physics.ensurePositionClear(dropX, dropY, dropZ, {
+          x: this.playerPos.x + Math.sin(this.playerYaw) * 0.65,
+          y: dropY,
+          z: this.playerPos.z + Math.cos(this.playerYaw) * 0.65,
+        });
+        dropX = cleared.x;
+        dropZ = cleared.z;
+      }
+
+      const zoneAr = this.world.getZoneNameAt(dropX, dropZ);
+      this.world.carryables.placeObject(dropX, dropY, dropZ, this.playerYaw, zoneAr, this.playerRig);
       this.isCarrying = false;
-      const dropX = this.playerPos.x + Math.sin(this.playerYaw) * 0.9;
-      const dropZ = this.playerPos.z + Math.cos(this.playerYaw) * 0.9;
-      this.world.setWorldCrateVisible(true, { x: dropX, z: dropZ });
       this.interactionTimer = 0.35;
       store.setInteractionFlags({ isCarrying: false });
+      store.setCarryableObjects(this.world.carryables.getStates());
       this.audio.playUiClick();
       return;
     }
@@ -819,12 +850,22 @@ export class GameEngine {
       return;
     }
 
-    if (prompt.type === 'carry_crate') {
+    if (prompt.type === 'carryable_object' || prompt.type === 'carry_crate') {
+      if (this.isCarrying || store.heldKitchenItem !== 'none') {
+        this.showToast('يدك مشغولة', 'تحمل شيئاً بالفعل — ضعه أو أفرغ يدك أولاً قبل حمل غرض آخر.');
+        return;
+      }
+      const res = this.world.carryables.pickUpObject(prompt.id, this.playerRig);
+      if (!res.ok) {
+        this.showToast('الحمل', res.errorAr);
+        return;
+      }
+      this.faceWorldPoint(prompt.worldPosition);
       this.isCarrying = true;
-      this.world.setWorldCrateVisible(false);
       this.interactionTimer = 0.35;
       store.setInteractionFlags({ isCarrying: true });
       this.audio.playUiClick();
+      this.showToast('حمل الغرض', `حملت ${res.object.nameAr}. يمكنك نقله ووضعه في أي مكان.`);
       return;
     }
 
@@ -859,6 +900,15 @@ export class GameEngine {
       return;
     }
 
+    if (prompt.type === 'house_light_switch') {
+      this.faceWorldPoint(prompt.worldPosition);
+      const isOn = this.world.house.toggleLights();
+      this.interactionTimer = 0.28;
+      this.audio.playUiClick();
+      this.showToast('إنارة المنزل', isOn ? 'تم تشغيل إنارة المنزل.' : 'تم إطفاء إنارة المنزل.');
+      return;
+    }
+
     if (prompt.type === 'house_bed') {
       if (store.heldKitchenItem !== 'none' || this.isCarrying) {
         this.showToast('السرير', 'أنهِ أو ضع ما بيدك قبل النوم.');
@@ -878,15 +928,20 @@ export class GameEngine {
         HOUSE_WORLD_BOUNDS.wakeStandPose.y,
         HOUSE_WORLD_BOUNDS.wakeStandPose.z
       );
-      store.advanceWorldDay(GAME_START_DEFAULTS.startingTimeMinutes);
-      this.world.buildings.npcAi.setGameTimeMinutes(GAME_START_DEFAULTS.startingTimeMinutes);
-      this.world.house.restockFridgeDaily();
-      this.world.shop.resetDailyTasks();
-      this.stamina = 100;
-      this.hunger = useGameStore.getState().hunger;
-      this.thirst = useGameStore.getState().thirst;
       this.audio.playDoorTransition();
-      this.showToast('صباح جديد', 'نمت حتى الصباح (06:30). اضغط E للنهوض من السرير.');
+      this.showToast('النوم الهادئ', 'تستغرق في النوم وتنتظر الصباح... (خلال 4 ثوانٍ)');
+
+      window.setTimeout(() => {
+        store.advanceWorldDay(GAME_START_DEFAULTS.startingTimeMinutes);
+        this.world.buildings.npcAi.setGameTimeMinutes(GAME_START_DEFAULTS.startingTimeMinutes);
+        this.world.house.restockFridgeDaily();
+        this.world.shop.resetDailyTasks();
+        this.stamina = 100;
+        this.hunger = useGameStore.getState().hunger;
+        this.thirst = useGameStore.getState().thirst;
+        this.audio.playDoorTransition();
+        this.showToast('صباح جديد', 'نمت حتى الصباح (06:30). أشرقت شمس الخرطوم!');
+      }, 4000);
       return;
     }
 
@@ -951,8 +1006,8 @@ export class GameEngine {
     }
 
     if (prompt.type === 'house_fridge_milk') {
-      if (store.heldKitchenItem !== 'none') {
-        this.showToast('المطبخ', 'يدك مشغولة الآن — استخدم أو تناول ما تحمله أولاً.');
+      if (this.isCarrying || store.heldKitchenItem !== 'none') {
+        this.showToast('المطبخ', 'يدك مشغولة الآن — ضع أو تناول ما تحمله أولاً.');
         return;
       }
       this.faceWorldPoint(prompt.worldPosition);
@@ -967,8 +1022,8 @@ export class GameEngine {
     }
 
     if (prompt.type === 'house_fridge_bread') {
-      if (store.heldKitchenItem !== 'none') {
-        this.showToast('المطبخ', 'يدك مشغولة الآن — استخدم أو تناول ما تحمله أولاً.');
+      if (this.isCarrying || store.heldKitchenItem !== 'none') {
+        this.showToast('المطبخ', 'يدك مشغولة الآن — ضع أو تناول ما تحمله أولاً.');
         return;
       }
       this.faceWorldPoint(prompt.worldPosition);
@@ -1055,7 +1110,7 @@ export class GameEngine {
         this.interactionTimer = 0.3;
         this.audio.playUiClick();
         this.showToast('أدوات التنظيف', 'أعدت المقشاشة إلى مكانها في الركن.');
-      } else if (store.heldKitchenItem === 'none') {
+      } else if (!this.isCarrying && store.heldKitchenItem === 'none') {
         if (this.world.shop.takeBroom()) {
           store.setHeldKitchenItem('broom');
           this.world.house.setHeldItemVisual('broom');
@@ -1086,7 +1141,7 @@ export class GameEngine {
     }
 
     if (prompt.type === 'shop_counter_clean') {
-      if (store.heldKitchenItem !== 'none' && store.heldKitchenItem !== 'broom') {
+      if (this.isCarrying || (store.heldKitchenItem !== 'none' && store.heldKitchenItem !== 'broom')) {
         this.showToast('نظافة الطاولة', 'فرّغ يدك أولاً لمسح طاولة الكاشير.');
         return;
       }
@@ -1101,7 +1156,7 @@ export class GameEngine {
     }
 
     if (prompt.type === 'shop_trash') {
-      if (store.heldKitchenItem !== 'none') {
+      if (this.isCarrying || store.heldKitchenItem !== 'none') {
         this.showToast('جمع القمامة', 'فرّغ يدك أولاً لجمع كيس القمامة.');
         return;
       }
@@ -1121,7 +1176,7 @@ export class GameEngine {
     }
 
     if (prompt.type === 'shop_loose_item') {
-      if (store.heldKitchenItem !== 'none') {
+      if (this.isCarrying || store.heldKitchenItem !== 'none') {
         this.showToast('ترتيب البضائع', 'فرّغ يدك أولاً لحمل صندوق البضائع.');
         return;
       }
@@ -1146,6 +1201,10 @@ export class GameEngine {
       this.world.house.setHeldItemVisual('none');
       const { stockedCount, allStocked } = store.stockLooseItemAction();
       this.world.shop.restockShelfItem(stockedCount);
+      const nextShopState = useGameStore.getState().shopWork.shopState;
+      if (nextShopState) {
+        this.world.shop.syncInventoryVisuals(nextShopState);
+      }
       this.interactionTimer = 0.35;
       this.audio.playUiClick();
       this.showToast(
@@ -1190,7 +1249,7 @@ export class GameEngine {
         this.showToast('استلام الشحنة', 'راجع فاتورة المورد أبو الفضل أولاً قبل نقل الكراتين.');
         return;
       }
-      if (store.heldKitchenItem !== 'none') {
+      if (this.isCarrying || store.heldKitchenItem !== 'none') {
         this.showToast('شحنة المورد', 'فرّغ يدك أولاً لحمل كرتونة التموين.');
         return;
       }
@@ -1215,6 +1274,10 @@ export class GameEngine {
       this.world.house.setHeldItemVisual('none');
       this.world.shop.dropDeliveryCrateInStorage();
       const { deliveredCount, allDelivered } = store.deliverCrateAction();
+      const nextShopState = useGameStore.getState().shopWork.shopState;
+      if (nextShopState) {
+        this.world.shop.syncInventoryVisuals(nextShopState);
+      }
       this.interactionTimer = 0.35;
       this.audio.playSuccessTone();
       this.showToast(
@@ -1686,7 +1749,12 @@ export class GameEngine {
         } else if (isRoutineLocked) {
           prompt = null;
         } else {
-          prompt = this.interactions.findNearest(this.playerPos, this.isSitting, this.isCarrying);
+          prompt = this.interactions.findNearest(
+            this.playerPos,
+            this.isSitting,
+            this.isCarrying,
+            this.world.carryables.getActiveCarryDropPrompt()
+          );
         }
 
         const heldNow = store.heldKitchenItem;

@@ -21,6 +21,15 @@ import {
   REAL_MINUTES_PER_GAME_DAY,
 } from '../src/engine/world/NpcAiSystem';
 import { BankBranchBuilder, BANK_BRANCH_BOUNDS } from '../src/engine/world/BankBranchBuilder';
+import {
+  SHOP_PRODUCTS_CATALOG,
+  SHOP_SHELF_DEFINITIONS,
+  createInitialShopState,
+  DEFAULT_CARRYABLE_WORLD_OBJECTS,
+} from '../src/data/shopCatalog';
+import { ShopInventoryManager } from '../src/engine/world/ShopInventoryManager';
+import { CarryableWorldSystem } from '../src/engine/world/CarryableWorldSystem';
+import { SAVE_SCHEMA_VERSION } from '../src/types/player';
 
 function makeTestCharacterConfig(): CharacterConfig {
   const poly = createDefaultPolyCustomization();
@@ -822,12 +831,225 @@ async function runTestD_NationalIdAndBanking(): Promise<void> {
   console.log('PASS: Test D (Unique National ID, Bank Hesabi & Unified Time)');
 }
 
+async function runTestE_Phase3Section1(): Promise<void> {
+  console.log('--- TEST E: Phase 3 Section 1 (Catalog, Real Shelves, Inventory, Universal Carryables, Save v5) ---');
+
+  // 1. Product Catalog & Distinct 3D Models
+  assert.ok(SHOP_PRODUCTS_CATALOG.length >= 10, 'Catalog must define at least 10 shop products');
+  const uniqueIds = new Set(SHOP_PRODUCTS_CATALOG.map((p) => p.id));
+  assert.equal(uniqueIds.size, SHOP_PRODUCTS_CATALOG.length, 'Product IDs must be unique');
+  for (const prod of SHOP_PRODUCTS_CATALOG) {
+    assert.ok(prod.buyPriceSdg > 0, `${prod.id} buyPriceSdg must be positive`);
+    assert.ok(prod.sellPriceSdg > prod.buyPriceSdg, `${prod.id} sellPriceSdg must exceed buyPriceSdg`);
+    assert.ok(prod.minStockQty > 0, `${prod.id} minStockQty must be positive`);
+  }
+  assert.equal(SHOP_SHELF_DEFINITIONS.length, 4, 'Expected 4 categorized shelves');
+
+  const physics = new PhysicsSystem();
+  const interactions = new InteractionSystem();
+  const assets = new AssetManager();
+  const charBuilder = new CharacterBuilder(assets);
+  const rig = charBuilder.buildSync(makeTestCharacterConfig());
+
+  const shop = new SouqShopBuilder(physics, interactions, false);
+  await shop.buildAsync(charBuilder);
+
+  // Verify initial shelves match ShopState shelfQty (max 3 visual slots per product)
+  let shopState = createInitialShopState();
+  shop.syncInventoryVisuals(shopState);
+  const initialSummary = shop.getShelfSlotVisibilitySummary();
+  for (const prod of SHOP_PRODUCTS_CATALOG) {
+    const slotInfo = initialSummary[prod.id];
+    assert.ok(slotInfo, `Missing 3D shelf slot group for product ${prod.id}`);
+    assert.equal(slotInfo.totalSlots, 3, `Expected 3 slots for ${prod.id}`);
+    const expectedVis = Math.min(3, shopState.inventory[prod.id].shelfQty);
+    assert.equal(slotInfo.visibleCount, expectedVis, `Initial visible count mismatch for ${prod.id}`);
+  }
+
+  // 2. Real Inventory Deduction & Empty Out-of-Stock Behavior (no auto-spawn)
+  const waterInitialTotal = ShopInventoryManager.getShopAvailableUnits(shopState, 'mineral_water');
+  assert.equal(waterInitialTotal, 12);
+
+  // Selling more than available must fail cleanly without going negative
+  const overSell = ShopInventoryManager.deductStockForSale(shopState, 'mineral_water', waterInitialTotal + 1);
+  assert.equal(overSell.ok, false, 'Must reject sale exceeding total available stock');
+
+  // Deduct shelf quantity of mineral_water down to 0 and verify 3D shelf becomes visually empty
+  const waterShelfQty = shopState.inventory.mineral_water.shelfQty;
+  const shelfDrain = ShopInventoryManager.deductStockForSale(shopState, 'mineral_water', waterShelfQty);
+  assert.equal(shelfDrain.ok, true);
+  if (!shelfDrain.ok) return;
+  shopState = shelfDrain.state;
+  assert.equal(shopState.inventory.mineral_water.shelfQty, 0);
+  shop.syncInventoryVisuals(shopState);
+  assert.equal(
+    shop.getShelfSlotVisibilitySummary().mineral_water.visibleCount,
+    0,
+    '3D shelf must appear completely empty when shelfQty reaches 0'
+  );
+
+  // 3. Shelf Category Validation & Storage-to-Shelf Transfer
+  const wrongShelf = ShopInventoryManager.moveStorageToShelf(shopState, 'shelf_beverages', 'rice_sack_5kg', 1);
+  assert.equal(wrongShelf.ok, false, 'Must reject placing grain sack onto beverages shelf');
+
+  const restockRes = ShopInventoryManager.moveStorageToShelf(shopState, 'shelf_beverages', 'mineral_water', 2);
+  assert.equal(restockRes.ok, true, 'Must allow moving mineral_water from storage to beverage shelf');
+  if (!restockRes.ok) return;
+  shopState = restockRes.state;
+  assert.equal(shopState.inventory.mineral_water.shelfQty, 2);
+  assert.equal(shopState.inventory.mineral_water.storageQty, 4);
+  shop.syncInventoryVisuals(shopState);
+  assert.equal(
+    shop.getShelfSlotVisibilitySummary().mineral_water.visibleCount,
+    2,
+    '3D shelf must show 2 mineral_water bottles after restocking from storage'
+  );
+
+  // 4. Receiving vs Storage Separation (pending receiving cannot be sold before receipt)
+  const availBeforePending = ShopInventoryManager.getShopAvailableUnits(shopState, 'canned_ful');
+  shopState = ShopInventoryManager.addPendingReceivingStock(shopState, 'canned_ful', 5);
+  assert.equal(shopState.inventory.canned_ful.receivingQty, 5);
+  assert.equal(
+    ShopInventoryManager.getShopAvailableUnits(shopState, 'canned_ful'),
+    availBeforePending,
+    'Pending receiving stock must NOT be sellable before physical confirmation'
+  );
+
+  shopState = ShopInventoryManager.receiveGoodsIntoStorage(shopState, 'canned_ful', 3, 1, 1);
+  assert.equal(shopState.inventory.canned_ful.receivingQty, 0);
+  assert.equal(shopState.inventory.canned_ful.damagedQty, 1);
+  assert.equal(shopState.inventory.canned_ful.missingQty, 1);
+  assert.equal(
+    ShopInventoryManager.getShopAvailableUnits(shopState, 'canned_ful'),
+    availBeforePending + 3,
+    'Only the 3 good units may enter sellable storage; damaged/missing stay isolated'
+  );
+
+  // 5. Universal World Carryable Objects (World + Rig + Physics + Prompts + Non-Duplication)
+  const carryables = new CarryableWorldSystem(physics, interactions);
+  carryables.initialize();
+  assert.equal(carryables.getCount(), DEFAULT_CARRYABLE_WORLD_OBJECTS.length, 'Expected all default world carryables');
+
+  const chairInitial = carryables.getObjectState('carry_chair_house');
+  assert.ok(chairInitial, 'carry_chair_house must exist');
+  assert.equal(
+    interactions.getById('carry_chair_house')?.actionLabelAr,
+    'حمل كرسي',
+    'Chair prompt must be "حمل كرسي"'
+  );
+  assert.equal(
+    physics.isPositionClear(chairInitial.x, 0.4, chairInitial.z, 0.12),
+    false,
+    'Chair collider must block original world position before pickup'
+  );
+
+  const chairMeshBefore = interactions.getById('carry_chair_house')?.meshRef;
+  assert.ok(chairMeshBefore && chairMeshBefore.children.length > 3, 'Chair must have multi-part 3D mesh');
+
+  const pickRes = carryables.pickUpObject('carry_chair_house', rig);
+  assert.equal(pickRes.ok, true, 'Picking up chair must succeed');
+  assert.equal(carryables.getCount(), DEFAULT_CARRYABLE_WORLD_OBJECTS.length, 'No duplicate object should be created');
+  assert.equal(chairMeshBefore.parent, rig.carriedCrateMesh, 'Exact world chair group must reparent onto player rig');
+  assert.equal(
+    physics.isPositionClear(chairInitial.x, 0.4, chairInitial.z, 0.12),
+    true,
+    'Chair collider must be cleared from original spot while carried'
+  );
+
+  const dropPrompt = carryables.getActiveCarryDropPrompt();
+  assert.equal(dropPrompt?.actionLabelAr, 'وضع كرسي', 'Active carry drop prompt must be "وضع كرسي"');
+
+  // Double-carry guard
+  const doublePick = carryables.pickUpObject('carry_water_crate_house', rig);
+  assert.equal(doublePick.ok, false, 'Player must not be allowed to carry a second object simultaneously');
+
+  // Place chair at a new location inside the house
+  const newChairPos = { x: -14.8, y: 0.03, z: 75.2, yaw: 0.75 };
+  const placeRes = carryables.placeObject(
+    newChairPos.x,
+    newChairPos.y,
+    newChairPos.z,
+    newChairPos.yaw,
+    'المنزل السوداني القديم',
+    rig
+  );
+  assert.equal(placeRes.ok, true, 'Placing chair down must succeed');
+  assert.equal(chairMeshBefore.parent, carryables.group, 'Chair group must return to carryables world root on drop');
+  assert.ok(Math.abs(chairMeshBefore.position.x - newChairPos.x) < 0.02);
+  assert.ok(Math.abs(chairMeshBefore.position.z - newChairPos.z) < 0.02);
+  assert.equal(
+    physics.isPositionClear(newChairPos.x, 0.4, newChairPos.z, 0.12),
+    false,
+    'Chair collider must be active at new placed coordinates'
+  );
+
+  const nearbyPrompt = interactions.findNearest(
+    new THREE.Vector3(newChairPos.x + 0.4, newChairPos.y, newChairPos.z),
+    false,
+    false
+  );
+  assert.equal(nearbyPrompt?.id, 'carry_chair_house');
+  assert.equal(nearbyPrompt?.actionLabelAr, 'حمل كرسي', 'Prompt at new location must revert to "حمل كرسي"');
+
+  // 6. Save Persistence & v4 -> v5 Migration
+  const v4LegacyPlayer = SaveSystem.migratePlayerData({
+    saveVersion: 4,
+    playerId: 'test_plr_v4_mig',
+    username: 'legacy_merchant',
+    displayName: 'حسن التاجر',
+    money: 15000,
+    character: makeTestCharacterConfig(),
+  });
+  assert.equal(v4LegacyPlayer.saveVersion, SAVE_SCHEMA_VERSION, 'Migrated saveVersion must equal 5');
+  assert.ok(v4LegacyPlayer.shopWork?.shopState, 'v4 save must auto-migrate shopState cleanly');
+  assert.equal(
+    v4LegacyPlayer.carryableObjects?.length,
+    DEFAULT_CARRYABLE_WORLD_OBJECTS.length,
+    'v4 save must auto-populate default world carryable objects'
+  );
+
+  // Persist empty mineral_water shelf and moved chair coordinates across save/reload
+  const drainedWaterState = ShopInventoryManager.deductStockForSale(
+    shopState,
+    'mineral_water',
+    ShopInventoryManager.getShopAvailableUnits(shopState, 'mineral_water')
+  );
+  assert.equal(drainedWaterState.ok, true);
+  if (!drainedWaterState.ok) return;
+
+  const updatedStates = carryables.getStates();
+  v4LegacyPlayer.shopWork = {
+    ...v4LegacyPlayer.shopWork!,
+    shopState: drainedWaterState.state,
+  };
+  v4LegacyPlayer.carryableObjects = updatedStates;
+  SaveSystem.savePlayer(v4LegacyPlayer);
+
+  const reloaded = SaveSystem.getAllPlayers().find((p) => p.playerId === 'test_plr_v4_mig');
+  assert.ok(reloaded, 'Saved player must reload from storage');
+  assert.equal(
+    ShopInventoryManager.getShopAvailableUnits(reloaded.shopWork!.shopState!, 'mineral_water'),
+    0,
+    'Out-of-stock product must stay at 0 across save/reload (no auto-spawn)'
+  );
+  const reloadedChair = reloaded.carryableObjects?.find((c) => c.id === 'carry_chair_house');
+  assert.ok(reloadedChair, 'Moved carryable chair must persist across reload');
+  assert.ok(Math.abs(reloadedChair.x - newChairPos.x) < 0.05);
+  assert.ok(Math.abs(reloadedChair.z - newChairPos.z) < 0.05);
+
+  carryables.clear();
+  rig.dispose?.();
+  physics.dispose();
+  console.log('PASS: Test E (Phase 3 Section 1)');
+}
+
 async function main() {
   await runTestA_Camera();
   await runTestB_Character();
   await runTestC_HouseAndShop();
   await runTestD_NationalIdAndBanking();
-  console.log('ALL AUTOMATED ENGINE CHECKS (A, B, C, D) PASSED!');
+  await runTestE_Phase3Section1();
+  console.log('ALL AUTOMATED ENGINE CHECKS (A, B, C, D, E) PASSED!');
 }
 
 main().catch((err) => {

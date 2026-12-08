@@ -41,6 +41,12 @@ import {
   ShopTaskId,
   ShopWorkProgress,
 } from '../types/player';
+import {
+  createInitialShopState,
+  DEFAULT_CARRYABLE_WORLD_OBJECTS,
+} from '../data/shopCatalog';
+import { CarryableWorldObjectState } from '../types/shop';
+import { ShopInventoryManager } from '../engine/world/ShopInventoryManager';
 import { NpcDialogueChoice, formatGameClockAr } from '../engine/world/NpcAiSystem';
 import { MultiplayerStatus, NetworkChatPacket } from '../engine/multiplayer/MultiplayerSystem';
 
@@ -242,7 +248,18 @@ interface GameStoreState {
   }) => void;
   // Shop & Work runtime
   shopWork: ShopWorkProgress;
+  carryableObjects: CarryableWorldObjectState[];
   activeCustomerStory: ShopCustomerStory | null;
+  setCarryableObjects: (objects: CarryableWorldObjectState[]) => void;
+  moveShopStorageToShelfAction: (
+    shelfId: string,
+    productId: string,
+    quantity: number
+  ) => { ok: boolean; errorAr?: string };
+  deductShopProductForSaleAction: (
+    productId: string,
+    quantity: number
+  ) => { ok: boolean; errorAr?: string };
   toggleShopDoorAction: (isOpen: boolean) => void;
   toggleShopLightsAction: (isOn: boolean) => void;
   prepareShopRegisterAction: () => boolean;
@@ -358,6 +375,8 @@ function appendShopEval(
   return nextWork;
 }
 
+const initialShopStateSnapshot = createInitialShopState();
+
 export const DEFAULT_SHOP_WORK: ShopWorkProgress = {
   shopDoorOpen: false,
   shopLightsOn: false,
@@ -385,7 +404,7 @@ export const DEFAULT_SHOP_WORK: ShopWorkProgress = {
   supplierReportAccurate: false,
   shopOpeningFloatSdg: SHOP_WORK_CONFIG.openingFloatSdg,
   shopRecordedSalesSdg: 0,
-  shopStockUnits: 12,
+  shopStockUnits: ShopInventoryManager.getTotalShopStockUnits(initialShopStateSnapshot),
   auditedRegister: false,
   accountingAccurate: false,
   evaluationLog: [],
@@ -396,6 +415,7 @@ export const DEFAULT_SHOP_WORK: ShopWorkProgress = {
   bossTrustScore: 75,
   dailySalaryClaimed: false,
   lastWorkedDay: 0,
+  shopState: initialShopStateSnapshot,
 };
 
 const initialSession = SaveSystem.getCurrentSessionUsername();
@@ -461,8 +481,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   // Shop & Debt state
   shopWork: initialPolyPlayer?.shopWork
-    ? { ...DEFAULT_SHOP_WORK, ...initialPolyPlayer.shopWork }
-    : { ...DEFAULT_SHOP_WORK },
+    ? {
+        ...DEFAULT_SHOP_WORK,
+        ...initialPolyPlayer.shopWork,
+        shopState: ShopInventoryManager.ensureMigratedShopState(initialPolyPlayer.shopWork.shopState),
+      }
+    : { ...DEFAULT_SHOP_WORK, shopState: createInitialShopState() },
+  carryableObjects: initialPolyPlayer?.carryableObjects
+    ? initialPolyPlayer.carryableObjects.map((c) => ({ ...c }))
+    : DEFAULT_CARRYABLE_WORLD_OBJECTS.map((c) => ({ ...c })),
   activeCustomerStory: null,
 
   vehicleTelemetry: null,
@@ -527,7 +554,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       thirst: matched?.vitals?.thirst ?? GAME_START_DEFAULTS.startingThirst,
       stamina: matched?.vitals?.energy ?? GAME_START_DEFAULTS.startingEnergy,
       wokeUpToday: matched?.vitals?.wokeUpToday ?? false,
-      shopWork: matched?.shopWork ? { ...DEFAULT_SHOP_WORK, ...matched.shopWork } : { ...DEFAULT_SHOP_WORK },
+      shopWork: matched?.shopWork
+        ? {
+            ...DEFAULT_SHOP_WORK,
+            ...matched.shopWork,
+            shopState: ShopInventoryManager.ensureMigratedShopState(matched.shopWork.shopState),
+          }
+        : { ...DEFAULT_SHOP_WORK, shopState: createInitialShopState() },
+      carryableObjects: matched?.carryableObjects
+        ? matched.carryableObjects.map((c) => ({ ...c }))
+        : DEFAULT_CARRYABLE_WORLD_OBJECTS.map((c) => ({ ...c })),
       unreadPhoneCount: (matched?.phoneData?.groupMessages ?? []).filter((m) => !m.read).length,
     });
   },
@@ -554,7 +590,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       thirst: found.vitals?.thirst ?? GAME_START_DEFAULTS.startingThirst,
       dayNumber: found.dayNumber ?? GAME_START_DEFAULTS.startingDayNumber,
       wokeUpToday: found.vitals?.wokeUpToday ?? false,
-      shopWork: found.shopWork ? { ...DEFAULT_SHOP_WORK, ...found.shopWork } : { ...DEFAULT_SHOP_WORK },
+      shopWork: found.shopWork
+        ? {
+            ...DEFAULT_SHOP_WORK,
+            ...found.shopWork,
+            shopState: ShopInventoryManager.ensureMigratedShopState(found.shopWork.shopState),
+          }
+        : { ...DEFAULT_SHOP_WORK, shopState: createInitialShopState() },
+      carryableObjects: found.carryableObjects
+        ? found.carryableObjects.map((c) => ({ ...c }))
+        : DEFAULT_CARRYABLE_WORLD_OBJECTS.map((c) => ({ ...c })),
       heldKitchenItem: 'none',
       hasWudu: false,
       unreadPhoneCount: (found.phoneData?.groupMessages ?? []).filter((m) => !m.read).length,
@@ -616,6 +661,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       thirst: player.vitals?.thirst ?? GAME_START_DEFAULTS.startingThirst,
       dayNumber: player.dayNumber ?? GAME_START_DEFAULTS.startingDayNumber,
       wokeUpToday: player.vitals?.wokeUpToday ?? false,
+      shopWork: player.shopWork
+        ? {
+            ...DEFAULT_SHOP_WORK,
+            ...player.shopWork,
+            shopState: ShopInventoryManager.ensureMigratedShopState(player.shopWork.shopState),
+          }
+        : { ...DEFAULT_SHOP_WORK, shopState: createInitialShopState() },
+      carryableObjects: player.carryableObjects
+        ? player.carryableObjects.map((c) => ({ ...c }))
+        : DEFAULT_CARRYABLE_WORLD_OBJECTS.map((c) => ({ ...c })),
       heldKitchenItem: 'none',
       hasWudu: false,
       unreadPhoneCount: (player.phoneData?.groupMessages ?? []).filter((m) => !m.read).length,
@@ -656,6 +711,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       thirst: player.vitals?.thirst ?? GAME_START_DEFAULTS.startingThirst,
       dayNumber: player.dayNumber ?? GAME_START_DEFAULTS.startingDayNumber,
       wokeUpToday: player.vitals?.wokeUpToday ?? false,
+      shopWork: player.shopWork
+        ? {
+            ...DEFAULT_SHOP_WORK,
+            ...player.shopWork,
+            shopState: ShopInventoryManager.ensureMigratedShopState(player.shopWork.shopState),
+          }
+        : { ...DEFAULT_SHOP_WORK, shopState: createInitialShopState() },
+      carryableObjects: player.carryableObjects
+        ? player.carryableObjects.map((c) => ({ ...c }))
+        : DEFAULT_CARRYABLE_WORLD_OBJECTS.map((c) => ({ ...c })),
       heldKitchenItem: 'none',
       hasWudu: false,
       unreadPhoneCount: 0,
@@ -768,6 +833,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         energy: Math.round(get().stamina),
         wokeUpToday: get().wokeUpToday,
       },
+      shopWork: get().shopWork,
+      carryableObjects: get().carryableObjects,
       settings: get().globalSettings,
     };
     if (updated.character?.poly && !options?.skipPolyWrite) {
@@ -1046,11 +1113,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setGameTimeMinutes: (gameTimeMinutes) => set({ gameTimeMinutes }),
   advanceWorldDay: (nextStartMinutes = GAME_START_DEFAULTS.startingTimeMinutes) => {
     const nextDay = get().dayNumber + 1;
+    const preservedShopState = ShopInventoryManager.ensureMigratedShopState(
+      get().shopWork.shopState
+    );
     const nextShopWork: ShopWorkProgress = {
       ...DEFAULT_SHOP_WORK,
       bossTrustScore: get().shopWork.bossTrustScore,
       lastWorkedDay: get().shopWork.lastWorkedDay,
-      shopStockUnits: get().shopWork.shopStockUnits,
+      shopState: preservedShopState,
+      shopStockUnits: ShopInventoryManager.getTotalShopStockUnits(preservedShopState),
     };
     set({
       dayNumber: nextDay,
@@ -1256,6 +1327,54 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       multiplayerRoomId: info.roomId !== undefined ? info.roomId : s.multiplayerRoomId,
       remotePlayersCount: info.remotePlayersCount ?? s.remotePlayersCount,
     })),
+
+  setCarryableObjects: (objects) => {
+    const cloned = objects.map((o) => ({ ...o }));
+    set({ carryableObjects: cloned });
+    get().updateActivePlayer((prev) => ({
+      ...prev,
+      carryableObjects: cloned,
+    }));
+  },
+
+  moveShopStorageToShelfAction: (shelfId, productId, quantity) => {
+    const cur = get().shopWork;
+    const currentShopState = ShopInventoryManager.ensureMigratedShopState(cur.shopState);
+    const res = ShopInventoryManager.moveStorageToShelf(
+      currentShopState,
+      shelfId,
+      productId,
+      quantity
+    );
+    if (!res.ok) {
+      return { ok: false, errorAr: (res as { ok: false; errorAr: string }).errorAr };
+    }
+    const nextWork: ShopWorkProgress = {
+      ...cur,
+      shopState: res.state,
+      shopStockUnits: ShopInventoryManager.getTotalShopStockUnits(res.state),
+    };
+    set({ shopWork: nextWork });
+    get().updateActivePlayer((prev) => ({ ...prev, shopWork: nextWork }));
+    return { ok: true };
+  },
+
+  deductShopProductForSaleAction: (productId, quantity) => {
+    const cur = get().shopWork;
+    const currentShopState = ShopInventoryManager.ensureMigratedShopState(cur.shopState);
+    const res = ShopInventoryManager.deductStockForSale(currentShopState, productId, quantity);
+    if (!res.ok) {
+      return { ok: false, errorAr: (res as { ok: false; errorAr: string }).errorAr };
+    }
+    const nextWork: ShopWorkProgress = {
+      ...cur,
+      shopState: res.state,
+      shopStockUnits: ShopInventoryManager.getTotalShopStockUnits(res.state),
+    };
+    set({ shopWork: nextWork });
+    get().updateActivePlayer((prev) => ({ ...prev, shopWork: nextWork }));
+    return { ok: true };
+  },
   toggleShopDoorAction: (isOpen) => {
     const cur = get().shopWork;
     let nextPhase = cur.shiftPhase;
@@ -1397,11 +1516,30 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const cur = get().shopWork;
     const nextCount = Math.min(SHOP_WORK_CONFIG.looseBoxesCount, cur.looseItemsStocked + 1);
     const allStocked = nextCount >= SHOP_WORK_CONFIG.looseBoxesCount;
+    let nextShopState = ShopInventoryManager.ensureMigratedShopState(cur.shopState);
+    const targetShelfMoves: { shelfId: string; productId: string }[] = [
+      { shelfId: 'shelf_groceries', productId: 'canned_ful' },
+      { shelfId: 'shelf_household', productId: 'kenyan_tea' },
+      { shelfId: 'shelf_beverages', productId: 'mineral_water' },
+    ];
+    const target = targetShelfMoves[(nextCount - 1) % targetShelfMoves.length];
+    if (target) {
+      const moved = ShopInventoryManager.moveStorageToShelf(
+        nextShopState,
+        target.shelfId,
+        target.productId,
+        1
+      );
+      if (moved.ok) {
+        nextShopState = moved.state;
+      }
+    }
     let nextWork: ShopWorkProgress = {
       ...cur,
       looseItemsStocked: nextCount,
       stockedShelves: allStocked ? true : cur.stockedShelves,
-      shopStockUnits: cur.shopStockUnits + 1,
+      shopState: nextShopState,
+      shopStockUnits: ShopInventoryManager.getTotalShopStockUnits(nextShopState),
     };
     if (allStocked) {
       nextWork = appendShopEval(nextWork, {
@@ -1502,11 +1640,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const cur = get().shopWork;
     const nextCount = Math.min(cur.cratesRequiredCount, cur.cratesDelivered + 1);
     const allDelivered = nextCount >= cur.cratesRequiredCount;
+    let nextShopState = ShopInventoryManager.ensureMigratedShopState(cur.shopState);
+    const crateRestockProducts = ['cooking_oil', 'rice_sack_5kg', 'sugar_sack_10kg'];
+    const pid = crateRestockProducts[(nextCount - 1) % crateRestockProducts.length];
+    if (pid && nextCount > cur.cratesDelivered) {
+      nextShopState = ShopInventoryManager.receiveGoodsIntoStorage(nextShopState, pid, 2, 0, 0);
+    }
     let nextWork: ShopWorkProgress = {
       ...cur,
       cratesDelivered: nextCount,
       deliveredCrates: allDelivered,
-      shopStockUnits: cur.shopStockUnits + 4,
+      shopState: nextShopState,
+      shopStockUnits: ShopInventoryManager.getTotalShopStockUnits(nextShopState),
     };
     if (allDelivered) {
       nextWork = appendShopEval(nextWork, {

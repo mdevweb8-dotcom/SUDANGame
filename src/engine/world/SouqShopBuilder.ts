@@ -5,7 +5,10 @@ import { InteractionSystem } from './InteractionSystem';
 import { CharacterBuilder, CharacterRig } from '../character/CharacterBuilder';
 import { AnimationStateMachine } from '../character/AnimationStateMachine';
 import { SHOP_CUSTOMERS, ShopCustomerStory } from '../../data/economyCatalog';
+import { createInitialShopState, SHOP_PRODUCTS_CATALOG, SHOP_SHELF_DEFINITIONS } from '../../data/shopCatalog';
+import { createDistinctShopProductMesh } from './ShopProductModels';
 import { ShopWorkProgress } from '../../types/player';
+import { ShopState } from '../../types/shop';
 
 export const SOUQ_SHOP_BOUNDS = {
   centerX: 22.0,
@@ -158,12 +161,36 @@ function getSharedProductGeo(type: 'sack' | 'can' | 'bottle' | 'box'): THREE.Buf
   return SHARED_BOX_PROD_GEO;
 }
 
+function createShelfSignSprite(titleAr: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = 'rgba(20, 17, 14, 0.92)';
+    ctx.fillRect(4, 4, 312, 56);
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 312, 56);
+    ctx.fillStyle = '#fef3c7';
+    ctx.font = 'bold 22px "IBM Plex Sans Arabic", "Cairo", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(titleAr, 160, 32);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(1.45, 0.3, 1);
+  return sprite;
+}
+
 function createShelfProductMesh(color: string, type: 'sack' | 'can' | 'bottle' | 'box'): THREE.Group {
-  const g = new THREE.Group();
-  const mat = getShopStdMat(color, 0.6);
-  const m = new THREE.Mesh(getSharedProductGeo(type), mat);
-  g.add(m);
-  return g;
+  if (type === 'bottle') return createDistinctShopProductMesh('water_bottle', color);
+  if (type === 'can') return createDistinctShopProductMesh('canned_ful', color);
+  if (type === 'sack') return createDistinctShopProductMesh('rice_sack', color);
+  return createDistinctShopProductMesh('tea_carton', color);
 }
 
 export class SouqShopBuilder {
@@ -197,6 +224,8 @@ export class SouqShopBuilder {
   // Task 2: Loose items on floor, Shelves, 2 Refrigerators, Weighing Scale
   private looseItems: { id: string; mesh: THREE.Group; picked: boolean; x: number; z: number }[] = [];
   private shelfRestockedVisuals: THREE.Group[] = [];
+  private shelfProductSlots = new Map<string, THREE.Group[]>();
+  private shelfSignSprites: THREE.Sprite[] = [];
   private fridgeChecked = false;
   private scaleChecked = false;
 
@@ -567,9 +596,13 @@ export class SouqShopBuilder {
       maxZ: 38.6,
     });
 
-    // 2. Large West Goods Shelf Unit (x = 17.64, clear of west wall)
+    // 2. Large West Goods Shelf Units (x = 17.64): open rack with planks + real inventory-driven products
     for (const sz of [36.5, 39.0, 41.0]) {
-      pushStaticPart(new THREE.BoxGeometry(0.55, 2.4, 2.2), woodMat, 17.64, 1.2, sz, 0, true, true);
+      // Backboard & vertical uprights so products sit cleanly on visible planks
+      pushStaticPart(new THREE.BoxGeometry(0.08, 2.4, 2.2), woodMat, 17.42, 1.2, sz, 0, true, true);
+      for (const plankY of [0.42, 1.14, 1.86, 2.38]) {
+        pushStaticPart(new THREE.BoxGeometry(0.52, 0.05, 2.2), woodMat, 17.66, plankY, sz, 0, true, true);
+      }
 
       this.physics.addStaticBox({
         id: `shop_shelf_w_${sz}`,
@@ -580,28 +613,14 @@ export class SouqShopBuilder {
         minZ: sz - 1.1,
         maxZ: sz + 1.1,
       });
-
-      // Products on shelf: sacks of sugar, tea boxes, cooking oil cans (batched by color!)
-      for (let lvl = 0; lvl < 3; lvl++) {
-        const color = lvl === 0 ? '#f59e0b' : lvl === 1 ? '#0284c7' : '#10b981';
-        const type = lvl === 0 ? 'sack' : lvl === 1 ? 'box' : 'can';
-        pushStaticPart(
-          getSharedProductGeo(type),
-          getShopStdMat(color, 0.6),
-          17.88,
-          0.45 + lvl * 0.72,
-          sz - 0.4 + lvl * 0.3,
-          0,
-          false,
-          false,
-          false
-        );
-      }
     }
 
-    // 3. East Goods Shelf Unit (x = 26.16, clear of east wall)
+    // 3. East Goods Shelf Units (x = 26.16): open rack with planks + real inventory-driven products
     for (const sz of [36.5, 39.0, 41.0]) {
-      pushStaticPart(new THREE.BoxGeometry(0.55, 2.4, 2.2), woodMat, 26.16, 1.2, sz, 0, true, true);
+      pushStaticPart(new THREE.BoxGeometry(0.08, 2.4, 2.2), woodMat, 26.38, 1.2, sz, 0, true, true);
+      for (const plankY of [0.42, 1.14, 1.86, 2.38]) {
+        pushStaticPart(new THREE.BoxGeometry(0.52, 0.05, 2.2), woodMat, 26.14, plankY, sz, 0, true, true);
+      }
 
       this.physics.addStaticBox({
         id: `shop_shelf_e_${sz}`,
@@ -613,6 +632,53 @@ export class SouqShopBuilder {
         maxZ: sz + 1.1,
       });
     }
+
+    // 3A. Shelf 3D Signage + Real Inventory-Driven Distinct Product Slots
+    const shelfSignPlacements: Record<string, { x: number; y: number; z: number }> = {
+      shelf_groceries: { x: 17.9, y: 2.66, z: 36.5 },
+      shelf_grains: { x: 17.9, y: 2.66, z: 40.0 },
+      shelf_beverages: { x: 25.9, y: 2.66, z: 36.5 },
+      shelf_household: { x: 25.9, y: 2.66, z: 39.5 },
+    };
+    for (const shelfDef of SHOP_SHELF_DEFINITIONS) {
+      const sp = shelfSignPlacements[shelfDef.shelfId];
+      if (!sp) continue;
+      const sign = createShelfSignSprite(shelfDef.nameAr);
+      sign.position.set(sp.x, sp.y, sp.z);
+      this.interiorDynamicGroup.add(sign);
+      this.shelfSignSprites.push(sign);
+    }
+
+    const productSlotCoords: Record<string, { x: number; y: number; zs: number[]; rotY: number }> = {
+      mineral_water: { x: 26.06, y: 0.445, zs: [35.95, 36.45, 36.95], rotY: -Math.PI * 0.5 },
+      mango_juice: { x: 26.06, y: 1.165, zs: [35.95, 36.45, 36.95], rotY: -Math.PI * 0.5 },
+      cola_can: { x: 26.06, y: 1.885, zs: [35.95, 36.45, 36.95], rotY: -Math.PI * 0.5 },
+
+      rice_sack_5kg: { x: 17.72, y: 0.445, zs: [40.45, 40.98, 41.52], rotY: Math.PI * 0.5 },
+      sugar_sack_10kg: { x: 17.72, y: 0.445, zs: [38.45, 39.0, 39.55], rotY: Math.PI * 0.5 },
+
+      canned_ful: { x: 17.72, y: 1.165, zs: [35.95, 36.48, 37.02], rotY: Math.PI * 0.5 },
+      fresh_bread: { x: 17.72, y: 1.885, zs: [35.95, 36.48, 37.02], rotY: Math.PI * 0.5 },
+      cooking_oil: { x: 17.72, y: 1.165, zs: [38.48, 39.0, 39.52], rotY: Math.PI * 0.5 },
+
+      laundry_soap: { x: 26.06, y: 0.445, zs: [38.48, 39.0, 39.52], rotY: -Math.PI * 0.5 },
+      kenyan_tea: { x: 26.06, y: 1.165, zs: [38.48, 39.0, 39.52], rotY: -Math.PI * 0.5 },
+    };
+
+    for (const prod of SHOP_PRODUCTS_CATALOG) {
+      const coords = productSlotCoords[prod.id];
+      if (!coords) continue;
+      const slotMeshes: THREE.Group[] = [];
+      for (const pz of coords.zs) {
+        const mesh = createDistinctShopProductMesh(prod.modelId, prod.color);
+        mesh.position.set(coords.x, coords.y, pz);
+        mesh.rotation.y = coords.rotY;
+        this.interiorDynamicGroup.add(mesh);
+        slotMeshes.push(mesh);
+      }
+      this.shelfProductSlots.set(prod.id, slotMeshes);
+    }
+    this.syncInventoryVisuals(createInitialShopState());
 
     // Target empty shelf slot where player stocks items during Task 2
     pushStaticPart(new THREE.BoxGeometry(0.65, 0.08, 1.4), emptySlotMat, 25.4, 0.9, 38.0);
@@ -1451,6 +1517,30 @@ export class SouqShopBuilder {
         33.0
       );
     }
+
+    if (work.shopState) {
+      this.syncInventoryVisuals(work.shopState);
+    }
+  }
+
+  public syncInventoryVisuals(shopState: ShopState): void {
+    for (const [productId, slotMeshes] of this.shelfProductSlots.entries()) {
+      const shelfQty = Math.max(0, shopState.inventory[productId]?.shelfQty ?? 0);
+      for (let i = 0; i < slotMeshes.length; i++) {
+        slotMeshes[i].visible = i < shelfQty;
+      }
+    }
+  }
+
+  public getShelfSlotVisibilitySummary(): Record<string, { visibleCount: number; totalSlots: number }> {
+    const out: Record<string, { visibleCount: number; totalSlots: number }> = {};
+    for (const [productId, slotMeshes] of this.shelfProductSlots.entries()) {
+      out[productId] = {
+        visibleCount: slotMeshes.filter((m) => m.visible).length,
+        totalSlots: slotMeshes.length,
+      };
+    }
+    return out;
   }
 
   public resetDailyTasks(): void {
@@ -1700,6 +1790,11 @@ export class SouqShopBuilder {
     this.collectorRig = null;
     if (this.bossSpeechSprite) {
       const mat = this.bossSpeechSprite.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+    }
+    for (const sprite of this.shelfSignSprites) {
+      const mat = sprite.material as THREE.SpriteMaterial;
       mat.map?.dispose();
       mat.dispose();
     }
