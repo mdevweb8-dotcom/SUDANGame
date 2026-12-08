@@ -9,7 +9,11 @@ export const ShopRegisterModal: React.FC = () => {
   const showDialogueToast = useGameStore((s) => s.showDialogueToast);
   const setActiveModal = useGameStore((s) => s.setActiveModal);
 
-  const recordedSales = Math.max(shopWork.shopRecordedSalesSdg, 2650);
+  const hasRealSales =
+    (shopWork.shopState?.sales.length ?? 0) > 0 || shopWork.customersServed > 0;
+  const recordedSales = hasRealSales
+    ? shopWork.shopRecordedSalesSdg
+    : Math.max(shopWork.shopRecordedSalesSdg, 2650);
   const expectedTotal = shopWork.shopOpeningFloatSdg + recordedSales;
   const [enteredTotal, setEnteredTotal] = useState<string>(
     shopWork.auditedRegister ? String(expectedTotal) : ''

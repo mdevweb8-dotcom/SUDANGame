@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { PhysicsSystem } from '../physics/PhysicsSystem';
+import { DynamicObstacle, PhysicsSystem } from '../physics/PhysicsSystem';
 import { InteractionSystem } from './InteractionSystem';
 import { CharacterBuilder, CharacterRig } from '../character/CharacterBuilder';
 import { AnimationStateMachine } from '../character/AnimationStateMachine';
@@ -245,13 +245,29 @@ export class SouqShopBuilder {
   public bossAnimator: AnimationStateMachine = new AnimationStateMachine();
   private bossSpeechSprite!: THREE.Sprite;
 
-  // Customer NPC (Part 3)
+  // Customer NPC Queue (Max capacity 3, physical entrance/exit waypoints, non-overlapping)
   public customerRig: CharacterRig | null = null;
   public customerAnimator: AnimationStateMachine = new AnimationStateMachine();
   public currentCustomer: ShopCustomerStory | null = null;
   public customerWaiting = false;
   private customerMeshGroup = new THREE.Group();
-  private customerWalkTimer = 0;
+  private customerPool: {
+    rig: CharacterRig;
+    animator: AnimationStateMachine;
+    group: THREE.Group;
+    inUse: boolean;
+  }[] = [];
+  private customerQueue: {
+    story: ShopCustomerStory;
+    poolIdx: number;
+    state: 'entering' | 'waiting' | 'at_counter' | 'leaving';
+    pos: THREE.Vector3;
+    yaw: number;
+    waypoints: { x: number; y: number; z: number }[];
+    slotIndex: number;
+    isMoving: boolean;
+    accumDt: number;
+  }[] = [];
 
   // Debt Collector NPC (عصام الدائن)
   public collectorRig: CharacterRig | null = null;
@@ -1143,53 +1159,107 @@ export class SouqShopBuilder {
     this.customerMeshGroup.position.set(customerQueueStartPos.x, 0, customerQueueStartPos.z);
     this.group.add(this.customerMeshGroup);
 
-    this.customerRig = charBuilder.buildSync(
+    const presets: {
+      id: string;
+      gender: 'male' | 'female';
+      skin: string;
+      topColor: string;
+      bottomColor: string;
+      clothingStyle: 'توب سوداني' | 'جلابية' | 'قميص';
+      hairStyle: 'طويل' | 'قصير' | 'طاقية';
+    }[] = [
       {
-        id: 'npc_shop_customer',
-        appearance: {
-          gender: 'female',
-          skinTone: '#7c4d2d',
-          faceShape: 'oval',
-          hairStyle: 'swept_back',
-          hairColor: '#18181b',
-          beardStyle: 'none',
-          eyebrowStyle: 'natural',
-          facialDetail: 'none',
-          heightMeters: 1.72,
-        },
-        outfit: {
-          top: 'sudanese_jalabiya',
-          topColor: '#0284c7',
-          bottom: 'traditional_sirwal',
-          bottomColor: '#0369a1',
-          footwear: 'sudanese_markoub',
-          footwearColor: '#451a03',
-          headwear: 'none',
-          headwearColor: '#0284c7',
-          accessory: 'none',
-        },
-        createdAt: '2026-01-01T00:00:00.000Z',
+        id: 'npc_shop_customer_0',
+        gender: 'female',
+        skin: '#7c4d2d',
+        topColor: '#0284c7',
+        bottomColor: '#0369a1',
+        clothingStyle: 'توب سوداني',
+        hairStyle: 'طويل',
       },
       {
-        assetId: 'shop_customer',
-        title: 'زبون الدكان',
-        glbUrl: 'procedural://sudan_humanoid',
-        thumbnailUrl: '',
-        name: 'زبون الدكان',
-        hairStyle: 'طويل',
-        hairColor: '#18181b',
-        skinColor: '#7c4d2d',
-        mustacheStyle: 'بدون',
-        clothingStyle: 'توب سوداني',
-        clothingColor: '#0284c7',
-        pantsStyle: 'قماش',
-        shoesStyle: 'سفنجة',
-        heightScale: 0.98,
-        bulkScale: 0.96,
+        id: 'npc_shop_customer_1',
+        gender: 'male',
+        skin: '#6e4226',
+        topColor: '#f1f5f9',
+        bottomColor: '#e2e8f0',
+        clothingStyle: 'جلابية',
+        hairStyle: 'طاقية',
+      },
+      {
+        id: 'npc_shop_customer_2',
+        gender: 'male',
+        skin: '#5e3820',
+        topColor: '#0f766e',
+        bottomColor: '#1e293b',
+        clothingStyle: 'قميص',
+        hairStyle: 'قصير',
+      },
+    ];
+
+    this.customerPool = [];
+    for (let idx = 0; idx < presets.length; idx++) {
+      const p = presets[idx];
+      const grp = idx === 0 ? this.customerMeshGroup : new THREE.Group();
+      if (idx > 0) {
+        grp.position.set(customerQueueStartPos.x, 0, customerQueueStartPos.z);
+        this.group.add(grp);
       }
-    );
-    this.customerMeshGroup.add(this.customerRig.root);
-    this.customerMeshGroup.visible = false;
+
+      const rig = charBuilder.buildSync(
+        {
+          id: p.id,
+          appearance: {
+            gender: p.gender,
+            skinTone: p.skin,
+            faceShape: 'oval',
+            hairStyle: p.gender === 'female' ? 'swept_back' : 'short_fade',
+            hairColor: '#18181b',
+            beardStyle: p.gender === 'male' ? 'stubble' : 'none',
+            eyebrowStyle: 'natural',
+            facialDetail: 'none',
+            heightMeters: p.gender === 'female' ? 1.7 : 1.77,
+          },
+          outfit: {
+            top: p.clothingStyle === 'قميص' ? 'casual_shirt' : 'sudanese_jalabiya',
+            topColor: p.topColor,
+            bottom: p.clothingStyle === 'قميص' ? 'work_cargo' : 'traditional_sirwal',
+            bottomColor: p.bottomColor,
+            footwear: 'sudanese_markoub',
+            footwearColor: '#451a03',
+            headwear: p.hairStyle === 'طاقية' ? 'embroidered_tagia' : 'none',
+            headwearColor: p.topColor,
+            accessory: 'none',
+          },
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          assetId: `shop_customer_${idx}`,
+          title: 'زبون الدكان',
+          glbUrl: 'procedural://sudan_humanoid',
+          thumbnailUrl: '',
+          name: 'زبون الدكان',
+          hairStyle: p.hairStyle,
+          hairColor: '#18181b',
+          skinColor: p.skin,
+          mustacheStyle: p.gender === 'male' ? 'شنب خفيف' : 'بدون',
+          clothingStyle: p.clothingStyle,
+          clothingColor: p.topColor,
+          pantsStyle: p.clothingStyle === 'قميص' ? 'قماش' : 'جلابية',
+          shoesStyle: 'سفنجة',
+          heightScale: p.gender === 'female' ? 0.97 : 1.0,
+          bulkScale: 0.98,
+        }
+      );
+
+      grp.add(rig.root);
+      grp.visible = false;
+      const animator = idx === 0 ? this.customerAnimator : new AnimationStateMachine();
+      this.customerPool.push({ rig, animator, group: grp, inUse: false });
+      if (idx === 0) {
+        this.customerRig = rig;
+      }
+    }
   }
 
   private async spawnDebtCollectorNpc(charBuilder: CharacterBuilder): Promise<void> {
@@ -1597,40 +1667,296 @@ export class SouqShopBuilder {
     if (cratePrompt) cratePrompt.position.set(18.6, 0, 33.0);
   }
 
+  private static readonly MAX_QUEUE_CAPACITY = 3;
+  private static readonly QUEUE_SLOT_COORDS = [
+    { x: 20.75, y: 0.03, z: 37.15, yaw: 0 }, // Slot 0: Counter serving position facing +Z counter
+    { x: 21.05, y: 0.03, z: 35.95, yaw: 0 }, // Slot 1: Waiting behind Slot 0 (1.24m apart)
+    { x: 21.45, y: 0.03, z: 34.85, yaw: 0.12 }, // Slot 2: Waiting inside entrance (1.17m apart)
+  ];
+
   public getCurrentCustomer(): ShopCustomerStory | null {
     return this.currentCustomer;
   }
 
-  public setCustomer(customer: ShopCustomerStory | null): void {
-    this.currentCustomer = customer;
-    this.customerWaiting = Boolean(customer);
-    this.customerMeshGroup.visible = Boolean(customer);
-    this.customerWalkTimer = 0;
+  public getQueueCount(): number {
+    return this.customerQueue.filter((q) => q.state !== 'leaving').length;
+  }
 
-    if (customer) {
-      const { customerCounterPos } = SOUQ_SHOP_BOUNDS;
-      this.customerMeshGroup.position.set(
-        customerCounterPos.x,
-        customerCounterPos.y,
-        customerCounterPos.z
-      );
-      this.customerMeshGroup.rotation.y = customerCounterPos.yaw;
+  public getQueueSnapshot(): {
+    activeCount: number;
+    maxCapacity: number;
+    counterCustomerId: string | null;
+    entries: {
+      customerId: string;
+      nameAr: string;
+      state: 'entering' | 'waiting' | 'at_counter' | 'leaving';
+      slotIndex: number;
+      x: number;
+      y: number;
+      z: number;
+    }[];
+  } {
+    return {
+      activeCount: this.getQueueCount(),
+      maxCapacity: SouqShopBuilder.MAX_QUEUE_CAPACITY,
+      counterCustomerId: this.currentCustomer?.id ?? null,
+      entries: this.customerQueue.map((q) => ({
+        customerId: q.story.id,
+        nameAr: q.story.nameAr,
+        state: q.state,
+        slotIndex: q.slotIndex,
+        x: Number(q.pos.x.toFixed(3)),
+        y: Number(q.pos.y.toFixed(3)),
+        z: Number(q.pos.z.toFixed(3)),
+      })),
+    };
+  }
 
-      this.interactions.register({
-        id: 'shop_active_customer',
-        type: 'shop_customer',
-        labelAr: `${customer.nameAr} (${customer.roleAr})`,
-        actionLabelAr: customer.isThief
-          ? 'التصرف مع الشخص المشتبه به'
-          : `خدمة الزبون: ${customer.requestedItemAr}`,
-        position: new THREE.Vector3(customerCounterPos.x, 0, customerCounterPos.z),
-        radius: 2.2,
-      });
-    } else {
-      const item = this.interactions.getById('shop_active_customer');
-      if (item) {
-        item.position.y = -50; // hide out of reach
+  public enqueueCustomer(
+    customer: ShopCustomerStory
+  ): { ok: true; slotIndex: number } | { ok: false; reason: 'door_closed' | 'queue_full' | 'already_in_queue' | 'no_rig' } {
+    if (!this.doorOpen) {
+      return { ok: false, reason: 'door_closed' };
+    }
+    const activeEntries = this.customerQueue.filter((q) => q.state !== 'leaving');
+    if (activeEntries.length >= SouqShopBuilder.MAX_QUEUE_CAPACITY) {
+      return { ok: false, reason: 'queue_full' };
+    }
+    if (activeEntries.some((q) => q.story.id === customer.id)) {
+      return { ok: false, reason: 'already_in_queue' };
+    }
+
+    const poolIdx = this.customerPool.findIndex((p) => !p.inUse);
+    if (poolIdx < 0) {
+      return { ok: false, reason: 'no_rig' };
+    }
+
+    const slotIndex = activeEntries.length;
+    const slotCoord = SouqShopBuilder.QUEUE_SLOT_COORDS[slotIndex];
+    const pool = this.customerPool[poolIdx];
+    pool.inUse = true;
+    pool.group.visible = true;
+
+    // Stagger sidewalk spawn Z so queued customers never spawn on top of each other
+    let spawnZ = 31.2 - slotIndex * 1.25;
+    for (const existing of this.customerQueue) {
+      if (Math.hypot(existing.pos.x - 22.0, existing.pos.z - spawnZ) < 1.15) {
+        spawnZ = Math.min(spawnZ, existing.pos.z - 1.25);
       }
+    }
+    const spawnPos = new THREE.Vector3(22.0, 0.0, spawnZ);
+    pool.group.position.copy(spawnPos);
+    pool.group.rotation.y = 0;
+
+    const waypoints: { x: number; y: number; z: number }[] = [
+      { x: 22.0, y: 0.025, z: 33.4 },
+      { x: 21.85, y: 0.03, z: 34.85 },
+    ];
+    if (slotIndex < 2) {
+      waypoints.push({ x: slotCoord.x, y: slotCoord.y, z: slotCoord.z });
+    } else {
+      // Slot 2 waits right at x=21.45, z=34.85
+      waypoints[waypoints.length - 1] = { x: slotCoord.x, y: slotCoord.y, z: slotCoord.z };
+    }
+
+    this.customerQueue.push({
+      story: customer,
+      poolIdx,
+      state: 'entering',
+      pos: spawnPos,
+      yaw: 0,
+      waypoints,
+      slotIndex,
+      isMoving: true,
+      accumDt: 0,
+    });
+
+    return { ok: true, slotIndex };
+  }
+
+  public releaseCurrentCustomer(): boolean {
+    const frontIdx = this.customerQueue.findIndex(
+      (q) => q.state === 'at_counter' || (q.slotIndex === 0 && q.state !== 'leaving')
+    );
+    if (frontIdx < 0) return false;
+
+    const front = this.customerQueue[frontIdx];
+    front.state = 'leaving';
+    front.slotIndex = -1;
+    // Walk out east of the queue line through open doorway back to street
+    front.waypoints = [
+      { x: 22.28, y: 0.03, z: 35.2 },
+      { x: 22.15, y: 0.025, z: 33.3 },
+      { x: 22.0, y: 0.0, z: 30.8 },
+    ];
+    front.isMoving = true;
+
+    this.currentCustomer = null;
+    this.customerWaiting = false;
+    const item = this.interactions.getById('shop_active_customer');
+    if (item) {
+      item.position.y = -50;
+    }
+
+    // Reassign remaining active queue members forward one slot
+    this.reassignQueueSlots();
+    return true;
+  }
+
+  private reassignQueueSlots(): void {
+    const active = this.customerQueue.filter((q) => q.state !== 'leaving');
+    for (let i = 0; i < active.length; i++) {
+      const entry = active[i];
+      entry.slotIndex = i;
+      const target = SouqShopBuilder.QUEUE_SLOT_COORDS[i];
+      if (!target) continue;
+      if (entry.state === 'waiting' || entry.state === 'at_counter') {
+        const distToSlot = Math.hypot(entry.pos.x - target.x, entry.pos.z - target.z);
+        if (distToSlot > 0.08) {
+          entry.state = 'entering';
+          entry.waypoints = [{ x: target.x, y: target.y, z: target.z }];
+          entry.isMoving = true;
+        }
+      } else if (entry.state === 'entering' && entry.waypoints.length > 0) {
+        entry.waypoints[entry.waypoints.length - 1] = { x: target.x, y: target.y, z: target.z };
+      }
+    }
+  }
+
+  private activateCounterPrompt(customer: ShopCustomerStory): void {
+    this.currentCustomer = customer;
+    this.customerWaiting = true;
+    const slot0 = SouqShopBuilder.QUEUE_SLOT_COORDS[0];
+    this.interactions.register({
+      id: 'shop_active_customer',
+      type: 'shop_customer',
+      labelAr: `${customer.nameAr} (${customer.roleAr})`,
+      actionLabelAr: customer.isThief
+        ? 'التصرف مع الشخص المشتبه به'
+        : `خدمة الزبون: ${customer.requestedItemAr}`,
+      position: new THREE.Vector3(slot0.x, 0, slot0.z),
+      radius: 2.3,
+    });
+  }
+
+  public setCustomer(customer: ShopCustomerStory | null): void {
+    if (!customer) {
+      if (!this.releaseCurrentCustomer()) {
+        this.currentCustomer = null;
+        this.customerWaiting = false;
+        const item = this.interactions.getById('shop_active_customer');
+        if (item) item.position.y = -50;
+      }
+      return;
+    }
+    // Enqueue normally if shop door is open and space is available
+    this.enqueueCustomer(customer);
+  }
+
+  public appendDynamicObstacles(out: DynamicObstacle[]): void {
+    for (let i = 0; i < this.customerQueue.length; i++) {
+      const q = this.customerQueue[i];
+      const pool = this.customerPool[q.poolIdx];
+      if (!pool || !pool.group.visible) continue;
+      out.push({
+        id: `shop_cust_${q.story.id}`,
+        x: q.pos.x,
+        z: q.pos.z,
+        radius: 0.34,
+        maxY: 1.9,
+      });
+    }
+  }
+
+  private stepCustomerQueue(dt: number, trackingPos?: THREE.Vector3): void {
+    const walkSpeed = 1.45;
+    for (let i = this.customerQueue.length - 1; i >= 0; i--) {
+      const q = this.customerQueue[i];
+      const pool = this.customerPool[q.poolIdx];
+      if (!pool) continue;
+
+      if (q.waypoints.length > 0) {
+        const wp = q.waypoints[0];
+        const dx = wp.x - q.pos.x;
+        const dz = wp.z - q.pos.z;
+        const horizDist = Math.hypot(dx, dz);
+
+        if (horizDist <= 0.06) {
+          q.pos.set(wp.x, wp.y, wp.z);
+          q.waypoints.shift();
+          if (q.waypoints.length === 0) {
+            q.isMoving = false;
+            if (q.state === 'leaving') {
+              pool.group.visible = false;
+              pool.inUse = false;
+              this.customerQueue.splice(i, 1);
+              continue;
+            }
+            const slotCoord = SouqShopBuilder.QUEUE_SLOT_COORDS[q.slotIndex];
+            q.yaw = slotCoord ? slotCoord.yaw : 0;
+            if (q.slotIndex === 0) {
+              q.state = 'at_counter';
+              this.activateCounterPrompt(q.story);
+            } else {
+              q.state = 'waiting';
+            }
+          }
+        } else {
+          const stepDist = Math.min(horizDist, walkSpeed * dt);
+          const nextX = q.pos.x + (dx / horizDist) * stepDist;
+          const nextZ = q.pos.z + (dz / horizDist) * stepDist;
+
+          // Non-overlapping personal space check against all other queued customers
+          let blockedByOther = false;
+          for (let j = 0; j < this.customerQueue.length; j++) {
+            if (j === i) continue;
+            const other = this.customerQueue[j];
+            if (q.state !== 'leaving' && other.state === 'leaving') continue;
+            const curD = Math.hypot(q.pos.x - other.pos.x, q.pos.z - other.pos.z);
+            const nextD = Math.hypot(nextX - other.pos.x, nextZ - other.pos.z);
+            if (nextD < 0.85 && nextD < curD) {
+              blockedByOther = true;
+              break;
+            }
+          }
+
+          if (!blockedByOther) {
+            q.pos.x = nextX;
+            q.pos.z = nextZ;
+            q.pos.y = THREE.MathUtils.lerp(q.pos.y, wp.y, Math.min(1, dt * 8));
+            q.yaw = Math.atan2(dx, dz);
+            q.isMoving = true;
+          } else {
+            q.isMoving = false;
+          }
+        }
+      } else {
+        q.isMoving = false;
+      }
+
+      pool.group.position.copy(q.pos);
+      pool.group.rotation.y = q.yaw;
+
+      const distSq = trackingPos
+        ? (q.pos.x - trackingPos.x) ** 2 + (q.pos.z - trackingPos.z) ** 2
+        : 0;
+      q.accumDt += dt;
+      pool.animator.update(pool.rig, Math.min(q.accumDt, 0.12), {
+        horizontalSpeed: q.isMoving ? walkSpeed : 0,
+        verticalVelocity: 0,
+        isGrounded: true,
+        turnDeltaYaw: 0,
+        isCrouching: false,
+        isSitting: false,
+        isCarrying: false,
+        isTalking: q.state === 'at_counter',
+        isInteracting: false,
+        transitionState: 'none',
+        standingUpTimer: 0,
+        lookPitch: 0,
+        skipFacial: Boolean(trackingPos && distSq > 324),
+      });
+      q.accumDt = 0;
     }
   }
 
@@ -1721,7 +2047,7 @@ export class SouqShopBuilder {
     }
     this.bulbMat.emissiveIntensity = !this.lightsOn ? 0 : isNight ? 1.35 : 0.75;
 
-    const { bossPos, supplierPos, customerCounterPos, debtCollectorPos } = SOUQ_SHOP_BOUNDS;
+    const { bossPos, supplierPos, debtCollectorPos } = SOUQ_SHOP_BOUNDS;
     if (this.bossSpeechSprite) {
       if (trackingPos) {
         const bdx = bossPos.x - trackingPos.x;
@@ -1744,19 +2070,8 @@ export class SouqShopBuilder {
         dt,
         trackingPos
       );
-      if (this.customerWaiting) {
-        this.stepShopNpc(
-          this.customerRig,
-          this.customerAnimator,
-          'customer',
-          customerCounterPos.x,
-          customerCounterPos.z,
-          true,
-          dt,
-          trackingPos
-        );
-      }
     }
+    this.stepCustomerQueue(dt, trackingPos);
     this.stepShopNpc(
       this.supplierRig,
       this.supplierAnimator,
@@ -1784,7 +2099,11 @@ export class SouqShopBuilder {
     this.bossRig = null;
     this.supplierRig?.dispose?.();
     this.supplierRig = null;
-    this.customerRig?.dispose?.();
+    for (const pool of this.customerPool) {
+      pool.rig.dispose?.();
+    }
+    this.customerPool = [];
+    this.customerQueue = [];
     this.customerRig = null;
     this.collectorRig?.dispose?.();
     this.collectorRig = null;

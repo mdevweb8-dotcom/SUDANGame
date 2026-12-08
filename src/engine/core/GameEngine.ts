@@ -21,6 +21,7 @@ import {
   GAME_START_DEFAULTS,
   HOUSE_ROUTINE_CONFIG,
   getPrayerWindowFromMinutes,
+  SHOP_CUSTOMERS,
   SHOP_WORK_CONFIG,
 } from '../../data/economyCatalog';
 import { formatGameClockAr } from '../world/NpcAiSystem';
@@ -77,6 +78,10 @@ export class GameEngine {
   private toastClearTimeout = 0;
   private vehicleSyncTimer = 0;
   private lastSyncedGameMinute = -1;
+  private shopCustomerSpawnTimer = 0;
+  private shopCustomerCursor = 0;
+  private lastHandledCustomerNonce = 0;
+  private lastSyncedShopStockUnits = -1;
   private remoteAvatars = new Map<
     string,
     {
@@ -1927,6 +1932,22 @@ export class GameEngine {
     const worldDt = pausedOrIdleDelta(this.paused || isModalOpen, delta);
     this.world.update(elapsed, worldDt, trackingPos);
 
+    // Sync 3D customer release & shelf visuals immediately when a customer decision or stock change occurs
+    if (store.lastCustomerHandledNonce !== this.lastHandledCustomerNonce) {
+      this.lastHandledCustomerNonce = store.lastCustomerHandledNonce;
+      this.world.shop.releaseCurrentCustomer();
+      if (store.shopWork.shopState) {
+        this.world.shop.syncInventoryVisuals(store.shopWork.shopState);
+      }
+      this.audio.playCashRegisterSound();
+    }
+    if (store.shopWork.shopStockUnits !== this.lastSyncedShopStockUnits) {
+      this.lastSyncedShopStockUnits = store.shopWork.shopStockUnits;
+      if (store.shopWork.shopState) {
+        this.world.shop.syncInventoryVisuals(store.shopWork.shopState);
+      }
+    }
+
     if (worldDt > 0 && store.shopWork.shopDoorOpen && store.shopWork.shopLightsOn) {
       const nearShop =
         this.playerPos.x >= SOUQ_SHOP_BOUNDS.minX - 4 &&
@@ -1935,6 +1956,28 @@ export class GameEngine {
         this.playerPos.z <= SOUQ_SHOP_BOUNDS.maxZ + 4;
       if (nearShop) {
         store.advanceShopShiftTime(worldDt * 0.5);
+      }
+
+      if (
+        nearShop &&
+        store.shopWork.registerPrepared &&
+        !isModalOpen &&
+        this.world.shop.getQueueCount() < 3
+      ) {
+        this.shopCustomerSpawnTimer += worldDt;
+        const spawnIntervalSec = this.world.shop.getQueueCount() === 0 ? 4.5 : 15.0;
+        if (this.shopCustomerSpawnTimer >= spawnIntervalSec) {
+          this.shopCustomerSpawnTimer = 0;
+          const regularPool = SHOP_CUSTOMERS.filter((c) => !c.isThief);
+          const allowThief = store.shopWork.customersServed >= 2 && Math.random() < 0.14;
+          const candidate = allowThief
+            ? SHOP_CUSTOMERS.find((c) => c.isThief) ?? regularPool[0]
+            : regularPool[this.shopCustomerCursor % regularPool.length];
+          if (candidate) {
+            this.shopCustomerCursor += 1;
+            this.world.shop.enqueueCustomer(candidate);
+          }
+        }
       }
     }
 
@@ -1950,7 +1993,8 @@ export class GameEngine {
       this.lastSyncedGameMinute = gameMin;
       store.setGameTimeMinutes(gameMin);
 
-      const totalWorldMin = (useGameStore.getState().dayNumber - 1) * 1440 + gameMin;
+      const curDay = useGameStore.getState().dayNumber;
+      const totalWorldMin = (curDay - 1) * 1440 + gameMin;
       const clockEvent = store.checkGameClockEvents(totalWorldMin, formatGameClockAr(gameMin));
       if (clockEvent?.acceptedApp) {
         this.audio.playPhoneNotification();
@@ -1961,7 +2005,15 @@ export class GameEngine {
         );
       }
 
-      // Part 3 customer queue & thief events are gated until user unlocks Part 3 ("كمل")
+      const arrivals = store.processShopSupplierArrivalsAction(curDay, gameMin);
+      if (arrivals.newlyArrivedOrders.length > 0) {
+        this.audio.playPhoneNotification();
+        this.showToast(
+          'منطقة الاستلام بالمورد',
+          'وصلت شحنة التوريد الجديدة من أبو الفضل! راجع المورد لتأكيد استلامها وإدخالها للمخزن.',
+          5500
+        );
+      }
     }
     this.rendering.updateTimeOfDay(
       this.world.buildings.npcAi.getGameTimeMinutes(),

@@ -10,7 +10,7 @@ import { InteractionSystem } from '../src/engine/world/InteractionSystem';
 import { SudaneseHouseBuilder, HOUSE_WORLD_BOUNDS } from '../src/engine/world/SudaneseHouseBuilder';
 import { SouqShopBuilder, SOUQ_SHOP_BOUNDS } from '../src/engine/world/SouqShopBuilder';
 import { useGameStore, DEFAULT_SHOP_WORK } from '../src/state/gameStore';
-import { SHOP_SUPPLIER_DELIVERY, SHOP_WORK_CONFIG } from '../src/data/economyCatalog';
+import { SHOP_CUSTOMERS, SHOP_SUPPLIER_DELIVERY, SHOP_WORK_CONFIG } from '../src/data/economyCatalog';
 import { CharacterConfig } from '../src/types/character';
 import { createDefaultPolyCustomization, DEFAULT_EQUIPPED_GEAR } from '../src/types/poly';
 import { buildFullClothingPackage } from '../src/engine/character/ProceduralClothing';
@@ -28,6 +28,7 @@ import {
   DEFAULT_CARRYABLE_WORLD_OBJECTS,
 } from '../src/data/shopCatalog';
 import { ShopInventoryManager } from '../src/engine/world/ShopInventoryManager';
+import { ShopSalesManager } from '../src/engine/world/ShopSalesManager';
 import { CarryableWorldSystem } from '../src/engine/world/CarryableWorldSystem';
 import { SAVE_SCHEMA_VERSION } from '../src/types/player';
 
@@ -1043,13 +1044,309 @@ async function runTestE_Phase3Section1(): Promise<void> {
   console.log('PASS: Test E (Phase 3 Section 1)');
 }
 
+async function runTestF_Phase3Section2(): Promise<void> {
+  console.log('--- TEST F: Phase 3 Section 2 (3D Customer Queue, Real Sales, Inventory Deduction & Supplier Orders) ---');
+
+  // 1. 3D Physical Customer Queue (Door check, max capacity 3, physical walk, non-overlapping)
+  const physics = new PhysicsSystem();
+  const interactions = new InteractionSystem();
+  const assets = new AssetManager();
+  const charBuilder = new CharacterBuilder(assets);
+  const shop = new SouqShopBuilder(physics, interactions, false);
+  await shop.buildAsync(charBuilder);
+
+  const c1 = SHOP_CUSTOMERS.find((c) => c.id === 'cust_um_kulthum')!;
+  const c2 = SHOP_CUSTOMERS.find((c) => c.id === 'cust_mubarak')!;
+  const c3 = SHOP_CUSTOMERS.find((c) => c.id === 'cust_salwa')!;
+  const c4 = SHOP_CUSTOMERS.find((c) => c.id === 'cust_osman')!;
+
+  const closedEnqueue = shop.enqueueCustomer(c1);
+  assert.equal(closedEnqueue.ok, false, 'Customers must NOT enter while shop door is closed');
+
+  shop.toggleDoor(); // Open shop entrance
+  assert.equal(shop.enqueueCustomer(c1).ok, true);
+  assert.equal(shop.enqueueCustomer(c2).ok, true);
+  assert.equal(shop.enqueueCustomer(c3).ok, true);
+  assert.equal(
+    shop.getCurrentCustomer(),
+    null,
+    'Customer must physically walk to counter and MUST NOT teleport immediately'
+  );
+
+  const overCap = shop.enqueueCustomer(c4);
+  assert.equal(overCap.ok, false, 'Queue must strictly enforce max capacity of 3');
+  if (!overCap.ok) {
+    assert.equal(overCap.reason, 'queue_full');
+  }
+
+  // Step simulation frames while checking zero overlap across all queued customers
+  const playerTrack = new THREE.Vector3(21.0, 0.03, 38.0);
+  for (let step = 0; step < 220; step++) {
+    shop.update(0.05, step * 0.05, false, playerTrack);
+    const snap = shop.getQueueSnapshot();
+    const visibleEntries = snap.entries.filter((e) => e.state !== 'leaving');
+    for (let i = 0; i < visibleEntries.length; i++) {
+      for (let j = i + 1; j < visibleEntries.length; j++) {
+        const a = visibleEntries[i];
+        const b = visibleEntries[j];
+        const dist = Math.hypot(a.x - b.x, a.z - b.z);
+        assert.ok(
+          dist >= 0.72,
+          `Queued customers overlapped at step ${step}: ${a.customerId} vs ${b.customerId} dist=${dist.toFixed(3)}`
+        );
+      }
+    }
+    if (shop.getCurrentCustomer() && snap.entries.every((e) => e.state === 'at_counter' || e.state === 'waiting')) {
+      break;
+    }
+  }
+
+  assert.equal(
+    shop.getCurrentCustomer()?.id,
+    c1.id,
+    'First customer must reach counter and become interactable after walking'
+  );
+  assert.equal(shop.getQueueCount(), 3);
+
+  // Dynamic obstacle check: queued customers export solid radii
+  const dynObs: { id: string; x: number; z: number; radius: number; maxY: number }[] = [];
+  shop.appendDynamicObstacles(dynObs);
+  assert.equal(dynObs.length, 3, 'All 3 visible queued customers must export dynamic obstacles');
+
+  // Release front customer -> walks out while Slot 1 steps forward physically to counter
+  assert.equal(shop.releaseCurrentCustomer(), true);
+  assert.equal(shop.getCurrentCustomer(), null, 'Counter must clear immediately on customer release');
+  for (let step = 0; step < 220; step++) {
+    shop.update(0.05, step * 0.05, false, playerTrack);
+    if (shop.getCurrentCustomer()?.id === c2.id && shop.getQueueCount() === 2) {
+      break;
+    }
+  }
+  assert.equal(shop.getCurrentCustomer()?.id, c2.id, 'Second queued customer must walk forward to counter');
+
+  // 2. Real Inventory-Validated Sales, Register/Bank Isolation & Closing Audit
+  const store = useGameStore.getState();
+  store.loginSuccess('sec2_worker');
+  store.saveAndEnterWorldWithPoly(createDefaultPolyCustomization());
+  const startShopState = createInitialShopState();
+  const initialCashOnHand = 5000;
+  useGameStore.setState((s) => ({
+    dayNumber: 1,
+    gameTimeMinutes: 540,
+    shopWork: {
+      ...DEFAULT_SHOP_WORK,
+      shopDoorOpen: true,
+      shopLightsOn: true,
+      registerPrepared: true,
+      shiftPhase: 'shift_1',
+      shopState: startShopState,
+      shopStockUnits: ShopInventoryManager.getTotalShopStockUnits(startShopState),
+    },
+    activePlayer: s.activePlayer
+      ? { ...s.activePlayer, jobTitle: 'عامل دكان', money: initialCashOnHand }
+      : null,
+  }));
+
+  // Drain kenyan_tea completely to verify out-of-stock sale blocking
+  const teaAvail = ShopInventoryManager.getShopAvailableUnits(
+    useGameStore.getState().shopWork.shopState!,
+    'kenyan_tea'
+  );
+  assert.equal(useGameStore.getState().deductShopProductForSaleAction('kenyan_tea', teaAvail).ok, true);
+
+  useGameStore.getState().openCustomerModal(c1); // wants kenyan_tea x1 + fresh_bread x2
+  const blockedSale = useGameStore.getState().serveCustomerAction('sell_normal');
+  assert.equal(blockedSale.ok, false, 'Sale MUST be blocked when requested product is out of stock');
+
+  // Player chooses polite out-of-stock rejection
+  const rejectRes = useGameStore.getState().serveCustomerAction('reject_out_of_stock');
+  assert.equal(rejectRes.ok, true);
+  assert.equal(rejectRes.earned, 0);
+  assert.equal(
+    useGameStore.getState().shopWork.shopState!.finance.cashRegisterSdg,
+    1500,
+    'Register cash must stay unchanged on rejected sale'
+  );
+
+  // Regular cash sale: cust_mubarak (cooking_oil x1 [900] + fresh_bread x2 [200] = 1100 SDG)
+  const oilBefore = ShopInventoryManager.getShopAvailableUnits(
+    useGameStore.getState().shopWork.shopState!,
+    'cooking_oil'
+  );
+  const breadBefore = ShopInventoryManager.getShopAvailableUnits(
+    useGameStore.getState().shopWork.shopState!,
+    'fresh_bread'
+  );
+  useGameStore.getState().openCustomerModal(c2);
+  const cashSale = useGameStore.getState().serveCustomerAction('sell_normal');
+  assert.equal(cashSale.ok, true);
+  assert.equal(cashSale.earned, 1100);
+
+  const afterCashState = useGameStore.getState().shopWork.shopState!;
+  assert.equal(
+    ShopInventoryManager.getShopAvailableUnits(afterCashState, 'cooking_oil'),
+    oilBefore - 1,
+    'cooking_oil must decrease by exact sold qty'
+  );
+  assert.equal(
+    ShopInventoryManager.getShopAvailableUnits(afterCashState, 'fresh_bread'),
+    breadBefore - 2,
+    'fresh_bread must decrease by exact sold qty'
+  );
+  assert.equal(afterCashState.finance.cashRegisterSdg, 1500 + 1100, 'Cash register must receive exact +1100 SDG');
+  assert.equal(
+    useGameStore.getState().activePlayer!.money,
+    initialCashOnHand,
+    'Shop cash sale must NEVER enter player personal wallet'
+  );
+  assert.equal(afterCashState.sales.length, 1);
+  assert.equal(afterCashState.customers[c2.id]?.visitCount, 1);
+  assert.equal(afterCashState.customers[c2.id]?.totalSpentSdg, 1100);
+
+  // Bank transfer sale: cust_salwa (mango_juice x2 [700] + mineral_water x1 [250] = 950 SDG)
+  const budgetBeforeTransfer = afterCashState.finance.shopBudgetSdg;
+  useGameStore.getState().openCustomerModal(c3);
+  const bankSale = useGameStore.getState().serveCustomerAction('sell_bank_transfer');
+  assert.equal(bankSale.ok, true);
+  assert.equal(bankSale.earned, 950);
+  const afterBankState = useGameStore.getState().shopWork.shopState!;
+  assert.equal(afterBankState.finance.cashRegisterSdg, 2600, 'Bank transfer must NOT inflate physical cash drawer');
+  assert.equal(
+    afterBankState.finance.shopBudgetSdg,
+    budgetBeforeTransfer + 950,
+    'Bank transfer must credit shop budget'
+  );
+
+  // Haggler sale: cust_awad (rice_sack_5kg x1 = 2400 SDG, discount_deal = 2250 SDG)
+  const haggler = SHOP_CUSTOMERS.find((c) => c.id === 'cust_awad')!;
+  useGameStore.getState().openCustomerModal(haggler);
+  const haggleSale = useGameStore.getState().serveCustomerAction('discount_deal');
+  assert.equal(haggleSale.ok, true);
+  assert.equal(haggleSale.earned, 2250);
+  const afterHaggleState = useGameStore.getState().shopWork.shopState!;
+  assert.equal(afterHaggleState.finance.cashRegisterSdg, 2600 + 2250);
+
+  // Closing accounting must use REAL recorded cash sales (1100 + 2250 = 3350, total drawer 4850) — NO fake 2650 fallback!
+  const closingAudit = useGameStore.getState().submitClosingAccountingAction(4850);
+  assert.equal(closingAudit.accurate, true);
+  assert.equal(closingAudit.expectedTotalSdg, 4850);
+
+  // 3. Supplier Orders, Shop Budget Enforcement & Physical Receipt Isolation
+  const curBudget = useGameStore.getState().shopWork.shopState!.finance.shopBudgetSdg;
+  const tooExpensiveOrder = useGameStore.getState().placeShopSupplierOrderAction([
+    { productId: 'sugar_sack_10kg', orderedQty: 50 },
+  ]);
+  assert.equal(tooExpensiveOrder.ok, false, 'Must reject supplier order exceeding shopBudgetSdg');
+
+  const teaBeforeOrder = ShopInventoryManager.getShopAvailableUnits(
+    useGameStore.getState().shopWork.shopState!,
+    'kenyan_tea'
+  );
+  const waterBeforeOrder = ShopInventoryManager.getShopAvailableUnits(
+    useGameStore.getState().shopWork.shopState!,
+    'mineral_water'
+  );
+  // 3 * 500 + 4 * 150 = 2100 SDG
+  const orderRes = useGameStore.getState().placeShopSupplierOrderAction([
+    { productId: 'kenyan_tea', orderedQty: 3 },
+    { productId: 'mineral_water', orderedQty: 4 },
+  ]);
+  assert.equal(orderRes.ok, true);
+  if (!orderRes.ok) return;
+
+  const afterOrderState = useGameStore.getState().shopWork.shopState!;
+  assert.equal(
+    afterOrderState.finance.shopBudgetSdg,
+    curBudget - 2100,
+    'Shop budget must be deducted on placing supplier order'
+  );
+  assert.equal(
+    ShopInventoryManager.getShopAvailableUnits(afterOrderState, 'kenyan_tea'),
+    teaBeforeOrder,
+    'Sellable stock MUST NOT increase before order arrives and is physically received'
+  );
+  assert.equal(
+    useGameStore.getState().activePlayer!.money,
+    initialCashOnHand,
+    'Personal wallet must stay isolated from supplier order payment'
+  );
+
+  // Premature receipt before arrival must fail
+  const prematureReceipt = useGameStore.getState().confirmShopSupplierOrderReceiptAction(
+    orderRes.order.orderId,
+    [{ productId: 'kenyan_tea', goodQty: 3, damagedQty: 0, missingQty: 0 }]
+  );
+  assert.equal(prematureReceipt.ok, false, 'Must reject confirming receipt while order is still in transit');
+
+  // Time before arrival (+20 min) -> 0 arrivals
+  assert.equal(useGameStore.getState().processShopSupplierArrivalsAction(1, 560).newlyArrivedOrders.length, 0);
+
+  // Time reaches arrival (+50 min) -> arrives in receivingQty ONLY
+  const arrivedRes = useGameStore.getState().processShopSupplierArrivalsAction(1, 590);
+  assert.equal(arrivedRes.newlyArrivedOrders.length, 1);
+  const whileInReceiving = useGameStore.getState().shopWork.shopState!;
+  assert.equal(whileInReceiving.inventory.kenyan_tea.receivingQty, 3);
+  assert.equal(
+    ShopInventoryManager.getShopAvailableUnits(whileInReceiving, 'kenyan_tea'),
+    teaBeforeOrder,
+    'Arrived stock in receiving zone MUST NOT be sellable before physical receipt confirmation'
+  );
+
+  // Confirm physical receipt: kenyan_tea (2 good, 1 damaged), mineral_water (4 good)
+  const confirmRes = useGameStore.getState().confirmShopSupplierOrderReceiptAction(
+    orderRes.order.orderId,
+    [
+      { productId: 'kenyan_tea', goodQty: 2, damagedQty: 1, missingQty: 0 },
+      { productId: 'mineral_water', goodQty: 4, damagedQty: 0, missingQty: 0 },
+    ]
+  );
+  assert.equal(confirmRes.ok, true);
+  if (!confirmRes.ok) return;
+  assert.equal(confirmRes.totalGoodReceived, 6);
+
+  const afterReceiveState = useGameStore.getState().shopWork.shopState!;
+  assert.equal(
+    ShopInventoryManager.getShopAvailableUnits(afterReceiveState, 'kenyan_tea'),
+    teaBeforeOrder + 2,
+    'Only 2 good units of kenyan_tea enter sellable storage'
+  );
+  assert.equal(afterReceiveState.inventory.kenyan_tea.damagedQty, 1, '1 damaged unit recorded separately');
+  assert.equal(
+    ShopInventoryManager.getShopAvailableUnits(afterReceiveState, 'mineral_water'),
+    waterBeforeOrder + 4
+  );
+
+  // Duplicate receipt confirmation must be rejected
+  const dupConfirm = useGameStore.getState().confirmShopSupplierOrderReceiptAction(
+    orderRes.order.orderId,
+    [{ productId: 'kenyan_tea', goodQty: 2, damagedQty: 1, missingQty: 0 }]
+  );
+  assert.equal(dupConfirm.ok, false, 'Must prevent duplicate receipt of the same supplier order');
+
+  // Verify 3D shelf visuals reflect real post-sale stock accurately
+  shop.syncInventoryVisuals(afterReceiveState);
+  const vis = shop.getShelfSlotVisibilitySummary();
+  assert.equal(vis.rice_sack_5kg.visibleCount, Math.min(3, afterReceiveState.inventory.rice_sack_5kg.shelfQty));
+
+  // Verify ShopSalesManager utility check directly
+  const emptyCheck = ShopSalesManager.validateCustomerOrderStock(afterReceiveState, [
+    { productId: 'rice_sack_5kg', quantity: 99 },
+  ]);
+  assert.equal(emptyCheck.available, false);
+
+  shop.dispose();
+  physics.dispose();
+  console.log('PASS: Test F (Phase 3 Section 2)');
+}
+
 async function main() {
   await runTestA_Camera();
   await runTestB_Character();
   await runTestC_HouseAndShop();
   await runTestD_NationalIdAndBanking();
   await runTestE_Phase3Section1();
-  console.log('ALL AUTOMATED ENGINE CHECKS (A, B, C, D, E) PASSED!');
+  await runTestF_Phase3Section2();
+  console.log('ALL AUTOMATED ENGINE CHECKS (A, B, C, D, E, F) PASSED!');
 }
 
 main().catch((err) => {

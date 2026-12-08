@@ -45,8 +45,9 @@ import {
   createInitialShopState,
   DEFAULT_CARRYABLE_WORLD_OBJECTS,
 } from '../data/shopCatalog';
-import { CarryableWorldObjectState } from '../types/shop';
+import { CarryableWorldObjectState, SupplierOrderRecord } from '../types/shop';
 import { ShopInventoryManager } from '../engine/world/ShopInventoryManager';
+import { ShopSalesManager, SupplierOrderReceiptLineInput } from '../engine/world/ShopSalesManager';
 import { NpcDialogueChoice, formatGameClockAr } from '../engine/world/NpcAiSystem';
 import { MultiplayerStatus, NetworkChatPacket } from '../engine/multiplayer/MultiplayerSystem';
 
@@ -250,6 +251,7 @@ interface GameStoreState {
   shopWork: ShopWorkProgress;
   carryableObjects: CarryableWorldObjectState[];
   activeCustomerStory: ShopCustomerStory | null;
+  lastCustomerHandledNonce: number;
   setCarryableObjects: (objects: CarryableWorldObjectState[]) => void;
   moveShopStorageToShelfAction: (
     shelfId: string,
@@ -291,6 +293,18 @@ interface GameStoreState {
     trustDelta: number;
     messageAr: string;
   };
+  closeCustomerModalWithoutDecision: () => void;
+  placeShopSupplierOrderAction: (
+    items: { productId: string; orderedQty: number }[]
+  ) => { ok: true; order: SupplierOrderRecord; messageAr: string } | { ok: false; errorAr: string };
+  processShopSupplierArrivalsAction: (
+    dayNumber: number,
+    gameTimeMinutes: number
+  ) => { newlyArrivedOrders: SupplierOrderRecord[] };
+  confirmShopSupplierOrderReceiptAction: (
+    orderId: string,
+    receipts: SupplierOrderReceiptLineInput[]
+  ) => { ok: true; totalGoodReceived: number; messageAr: string } | { ok: false; errorAr: string };
   claimDailySalary: () => {
     ok: boolean;
     errorAr?: string;
@@ -491,6 +505,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     ? initialPolyPlayer.carryableObjects.map((c) => ({ ...c }))
     : DEFAULT_CARRYABLE_WORLD_OBJECTS.map((c) => ({ ...c })),
   activeCustomerStory: null,
+  lastCustomerHandledNonce: 0,
 
   vehicleTelemetry: null,
   nearbyVehicleId: null,
@@ -1707,6 +1722,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   advanceShopShiftTime: (deltaGameMinutes) => {
     const cur = get().shopWork;
     if (!cur.shopDoorOpen || !cur.shopLightsOn) return;
+    const hasRealSales = (cur.shopState?.sales.length ?? 0) > 0 || cur.customersServed > 0;
     if (cur.shiftPhase === 'shift_1') {
       const next1 = Math.min(
         SHOP_WORK_CONFIG.shift1GameMinutes,
@@ -1717,7 +1733,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ...cur,
         shift1MinutesWorked: next1,
         shiftPhase: reachedBreak ? 'break' : 'shift_1',
-        shopRecordedSalesSdg: reachedBreak ? Math.max(cur.shopRecordedSalesSdg, 1150) : cur.shopRecordedSalesSdg,
+        shopRecordedSalesSdg:
+          reachedBreak && !hasRealSales ? Math.max(cur.shopRecordedSalesSdg, 1150) : cur.shopRecordedSalesSdg,
         shiftHoursWorked: Number(((next1 + cur.shift2MinutesWorked) / 60).toFixed(2)),
       };
       nextWork.activeTask = resolveActiveShopTask(nextWork);
@@ -1732,7 +1749,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ...cur,
         shift2MinutesWorked: next2,
         shiftPhase: reachedClose ? 'closing' : 'shift_2',
-        shopRecordedSalesSdg: reachedClose ? Math.max(cur.shopRecordedSalesSdg, 2650) : cur.shopRecordedSalesSdg,
+        shopRecordedSalesSdg:
+          reachedClose && !hasRealSales ? Math.max(cur.shopRecordedSalesSdg, 2650) : cur.shopRecordedSalesSdg,
         shiftHoursWorked: Number(((cur.shift1MinutesWorked + next2) / 60).toFixed(2)),
       };
       nextWork.activeTask = resolveActiveShopTask(nextWork);
@@ -1742,12 +1760,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   finishCurrentShiftPhaseAction: () => {
     const cur = get().shopWork;
+    const hasRealSales = (cur.shopState?.sales.length ?? 0) > 0 || cur.customersServed > 0;
     if (cur.shiftPhase === 'shift_1') {
       const nextWork: ShopWorkProgress = {
         ...cur,
         shift1MinutesWorked: SHOP_WORK_CONFIG.shift1GameMinutes,
         shiftPhase: 'break',
-        shopRecordedSalesSdg: Math.max(cur.shopRecordedSalesSdg, 1150),
+        shopRecordedSalesSdg: !hasRealSales ? Math.max(cur.shopRecordedSalesSdg, 1150) : cur.shopRecordedSalesSdg,
         shiftHoursWorked: Number(
           ((SHOP_WORK_CONFIG.shift1GameMinutes + cur.shift2MinutesWorked) / 60).toFixed(2)
         ),
@@ -1762,7 +1781,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ...cur,
         shift2MinutesWorked: SHOP_WORK_CONFIG.shift2GameMinutes,
         shiftPhase: 'closing',
-        shopRecordedSalesSdg: Math.max(cur.shopRecordedSalesSdg, 2650),
+        shopRecordedSalesSdg: !hasRealSales ? Math.max(cur.shopRecordedSalesSdg, 2650) : cur.shopRecordedSalesSdg,
         shiftHoursWorked: Number(
           ((cur.shift1MinutesWorked + SHOP_WORK_CONFIG.shift2GameMinutes) / 60).toFixed(2)
         ),
@@ -1778,13 +1797,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   auditRegisterAction: () => {
     const cur = get().shopWork;
     if (cur.auditedRegister) return false;
-    const expected = cur.shopOpeningFloatSdg + Math.max(cur.shopRecordedSalesSdg, 2650);
+    const hasRealSales = (cur.shopState?.sales.length ?? 0) > 0 || cur.customersServed > 0;
+    const recordedSales = hasRealSales ? cur.shopRecordedSalesSdg : Math.max(cur.shopRecordedSalesSdg, 2650);
+    const expected = cur.shopOpeningFloatSdg + recordedSales;
     return get().submitClosingAccountingAction(expected).accurate;
   },
 
   submitClosingAccountingAction: (reportedTotalSdg) => {
     const cur = get().shopWork;
-    const recordedSales = Math.max(cur.shopRecordedSalesSdg, 2650);
+    const hasRealSales = (cur.shopState?.sales.length ?? 0) > 0 || cur.customersServed > 0;
+    const recordedSales = hasRealSales ? cur.shopRecordedSalesSdg : Math.max(cur.shopRecordedSalesSdg, 2650);
     const expectedTotalSdg = cur.shopOpeningFloatSdg + recordedSales;
     const accurate = Math.abs(reportedTotalSdg - expectedTotalSdg) <= 10;
 
@@ -1828,14 +1850,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     };
   },
 
+  closeCustomerModalWithoutDecision: () => {
+    set({ activeModal: 'none', activeCustomerStory: null });
+  },
+
   serveCustomerAction: (decision: string) => {
     const cust = get().activeCustomerStory;
     const cur = get().shopWork;
+    const dayNumber = get().dayNumber;
+    const gameTimeMinutes = get().gameTimeMinutes;
     if (!cust) return { ok: false, earned: 0, trustDelta: 0, messageAr: 'لا يوجد زبون حالي' };
 
+    let nextShopState = ShopInventoryManager.ensureMigratedShopState(cur.shopState);
+    const lines = cust.requestedLines ?? [];
     let earned = 0;
     let trustDelta = 0;
     let messageAr = '';
+    let addedCashToRegister = 0;
+    let countedAsServed = true;
 
     if (cust.isThief) {
       if (decision === 'call_police') {
@@ -1848,48 +1880,218 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         trustDelta = +6;
         messageAr = 'ناديت على الحاج بابكر وتراجع الشاب وغادر المحل مسرعاً.';
       }
-    } else if (cust.isHaggler) {
-      if (decision === 'discount_50') {
-        earned = cust.itemPriceSdg - 50;
-        trustDelta = +1;
-        messageAr = `قبلت تخفيض 50 جنيه لإرضاء الزبون (${earned.toLocaleString()} SDG). الزبون غادر راضياً والحاج بابكر قدّر مرونتك.`;
-      } else if (decision === 'credit_approved') {
-        earned = 0;
-        trustDelta = -10;
-        messageAr = 'أعطيت الزبون السلع ديناً بالدفتر. غضب الحاج بابكر: "يا زول ما تبيع بالدين بدون إذن!"';
-      } else {
-        earned = cust.itemPriceSdg;
-        trustDelta = +5;
-        messageAr = `تمسكت بسعر المحل (${earned.toLocaleString()} SDG) ودفع عوض كاش. ابتسم الحاج بابكر: "عفارم عليك، الشغل حزم وأمانة".`;
+      nextShopState = ShopSalesManager.recordCustomerNonSaleVisit(
+        nextShopState,
+        cust,
+        dayNumber,
+        -5,
+        2
+      );
+    } else if (decision === 'reject_out_of_stock' || decision === 'reject_polite') {
+      const stockCheck = ShopSalesManager.validateCustomerOrderStock(nextShopState, lines);
+      earned = 0;
+      trustDelta = stockCheck.available ? -1 : 2;
+      countedAsServed = false;
+      nextShopState = ShopSalesManager.recordCustomerNonSaleVisit(
+        nextShopState,
+        cust,
+        dayNumber,
+        stockCheck.available ? -4 : 1,
+        3
+      );
+      messageAr = stockCheck.available
+        ? `اعتذرت للزبون ${cust.nameAr} ورفضت البيع. غادر الزبون الدكان.`
+        : `أوضحت للزبون ${cust.nameAr} نفاد الكمية حالياً ووعدته بتوفيرها بعد التوريد القادم.`;
+    } else if (decision === 'credit_approved') {
+      if (lines.length > 0) {
+        const stockCheck = ShopSalesManager.validateCustomerOrderStock(nextShopState, lines);
+        if (!stockCheck.available) {
+          const missingText = stockCheck.missingProducts
+            .map((m) => `${m.nameAr} (مطلوب ${m.requested} / متوفر ${m.available})`)
+            .join('، ');
+          return {
+            ok: false,
+            earned: 0,
+            trustDelta: 0,
+            messageAr: `لا تتوفر الكمية المطلوبة في المخزون لإتمام التسليم: ${missingText}`,
+          };
+        }
+        for (const req of lines) {
+          const dRes = ShopInventoryManager.deductStockForSale(nextShopState, req.productId, req.quantity);
+          if (!dRes.ok) {
+            return { ok: false, earned: 0, trustDelta: 0, messageAr: dRes.errorAr };
+          }
+          nextShopState = dRes.state;
+        }
       }
+      earned = 0;
+      trustDelta = -10;
+      nextShopState = ShopSalesManager.recordCustomerNonSaleVisit(
+        nextShopState,
+        cust,
+        dayNumber,
+        4,
+        5
+      );
+      messageAr = 'أعطيت الزبون البضاعة بالدين بالدفتر دون تحصيل نقدي. غضب الحاج بابكر: "يا زول ما تبيع بالدين بدون إذن!"';
     } else {
-      earned = cust.itemPriceSdg;
-      trustDelta = +2;
-      messageAr = `خدمت ${cust.nameAr} واستلمت ${earned.toLocaleString()} SDG كاش ووضعتها في الصندوق.`;
+      // Actual cash or bank-transfer sale (with optional haggler discount)
+      const isBankTransfer = decision === 'sell_bank_transfer';
+      const isDiscount = decision === 'discount_deal' || decision === 'discount_50';
+      const discountOpt = cust.hagglerOptions?.find((o) => o.id === decision);
+      const catalogTotal =
+        lines.length > 0 ? ShopSalesManager.computeCatalogTotalSdg(lines) : cust.itemPriceSdg;
+      const discountSdg = isDiscount
+        ? discountOpt?.priceSdg !== undefined
+          ? Math.max(0, catalogTotal - discountOpt.priceSdg)
+          : 150
+        : 0;
+
+      if (lines.length > 0) {
+        const saleRes = ShopSalesManager.executeCustomerSaleTransaction(nextShopState, {
+          customer: cust,
+          requestedLines: lines,
+          paymentMethod: isBankTransfer ? 'bank_transfer' : 'cash',
+          discountSdg,
+          dayNumber,
+          gameTimeMinutes,
+        });
+        if (!saleRes.ok) {
+          return {
+            ok: false,
+            earned: 0,
+            trustDelta: 0,
+            messageAr: saleRes.errorAr,
+          };
+        }
+        nextShopState = saleRes.state;
+        earned = saleRes.totalSdg;
+      } else {
+        earned = Math.max(0, cust.itemPriceSdg - discountSdg);
+      }
+
+      addedCashToRegister = isBankTransfer ? 0 : earned;
+      trustDelta = cust.isHaggler ? (isDiscount ? 2 : 5) : 3;
+      messageAr = isBankTransfer
+        ? `تمت خدمة ${cust.nameAr} وخصم البضاعة من المخزون، واستُلم ${earned.toLocaleString()} SDG عبر تحويل بنك حسابي لميزانية الدكان.`
+        : isDiscount
+        ? `وافقت على تخفيض بسيط وخصمت السلعة من المخزون، ودخل ${earned.toLocaleString()} SDG كاش في صندوق الكاشير.`
+        : `خدمت ${cust.nameAr} وخصمت الكمية من المخزون، وأُضيف ${earned.toLocaleString()} SDG إلى صندوق الكاشير.`;
     }
 
-    const nextServed = cur.customersServed + 1;
+    const nextServed = countedAsServed ? cur.customersServed + 1 : cur.customersServed;
     const nextTrust = Math.max(0, Math.min(100, cur.bossTrustScore + trustDelta));
     const nextWork: ShopWorkProgress = {
       ...cur,
       customersServed: nextServed,
-      shopRecordedSalesSdg: cur.shopRecordedSalesSdg + earned,
+      shopRecordedSalesSdg: cur.shopRecordedSalesSdg + addedCashToRegister,
       bossTrustScore: nextTrust,
+      shopState: nextShopState,
+      shopStockUnits: ShopInventoryManager.getTotalShopStockUnits(nextShopState),
     };
 
-    set({
+    set((s) => ({
       shopWork: nextWork,
       activeModal: 'none',
       activeCustomerStory: null,
-    });
+      lastCustomerHandledNonce: s.lastCustomerHandledNonce + 1,
+    }));
 
     get().updateActivePlayer((prev) => ({
       ...prev,
       shopWork: nextWork,
-      xp: prev.xp + 10,
+      xp: prev.xp + (countedAsServed ? 10 : 2),
     }));
 
     return { ok: true, earned, trustDelta, messageAr };
+  },
+
+  placeShopSupplierOrderAction: (items) => {
+    const cur = get().shopWork;
+    const currentShopState = ShopInventoryManager.ensureMigratedShopState(cur.shopState);
+    const res = ShopSalesManager.placeSupplierOrder(
+      currentShopState,
+      items,
+      get().dayNumber,
+      get().gameTimeMinutes
+    );
+    if (!res.ok) {
+      return res;
+    }
+
+    const nextWork: ShopWorkProgress = {
+      ...cur,
+      shopState: res.state,
+      shopStockUnits: ShopInventoryManager.getTotalShopStockUnits(res.state),
+    };
+    set({ shopWork: nextWork });
+    get().updateActivePlayer((prev) => ({
+      ...prev,
+      shopWork: nextWork,
+    }));
+
+    return {
+      ok: true,
+      order: res.order,
+      messageAr: `تم إرسال طلب التوريد رقم ${res.order.orderId} بتكلفة ${res.order.totalCostSdg.toLocaleString()} SDG من ميزانية الدكان. الشحنة الآن في الطريق ولن تُضاف للمخزون قبل الاستلام الفعلي.`,
+    };
+  },
+
+  processShopSupplierArrivalsAction: (dayNumber, gameTimeMinutes) => {
+    const cur = get().shopWork;
+    const currentShopState = ShopInventoryManager.ensureMigratedShopState(cur.shopState);
+    const res = ShopSalesManager.processArrivedSupplierOrders(
+      currentShopState,
+      dayNumber,
+      gameTimeMinutes
+    );
+    if (res.newlyArrivedOrders.length === 0) {
+      return { newlyArrivedOrders: [] };
+    }
+    const nextWork: ShopWorkProgress = {
+      ...cur,
+      shopState: res.state,
+      shopStockUnits: ShopInventoryManager.getTotalShopStockUnits(res.state),
+    };
+    set({ shopWork: nextWork });
+    get().updateActivePlayer((prev) => ({
+      ...prev,
+      shopWork: nextWork,
+    }));
+    return { newlyArrivedOrders: res.newlyArrivedOrders };
+  },
+
+  confirmShopSupplierOrderReceiptAction: (orderId, receipts) => {
+    const cur = get().shopWork;
+    const currentShopState = ShopInventoryManager.ensureMigratedShopState(cur.shopState);
+    const res = ShopSalesManager.confirmSupplierOrderReceipt(
+      currentShopState,
+      orderId,
+      receipts,
+      get().dayNumber,
+      get().gameTimeMinutes
+    );
+    if (!res.ok) {
+      return res;
+    }
+
+    const nextWork: ShopWorkProgress = {
+      ...cur,
+      shopState: res.state,
+      shopStockUnits: ShopInventoryManager.getTotalShopStockUnits(res.state),
+    };
+    set({ shopWork: nextWork });
+    get().updateActivePlayer((prev) => ({
+      ...prev,
+      shopWork: nextWork,
+      xp: prev.xp + 12,
+    }));
+
+    return {
+      ok: true,
+      totalGoodReceived: res.totalGoodReceived,
+      messageAr: `تم تأكيد استلام الشحنة فعلياً وإضافة ${res.totalGoodReceived} وحدة سليمة إلى المخزن الخلفي.`,
+    };
   },
 
   claimDailySalary: () => {

@@ -923,9 +923,10 @@ export class WorldSystem {
     this.bank.update(delta, playerOrVehiclePos);
     this.vehicles.update(delta, playerOrVehiclePos, isNight);
 
-    // Sync moving dynamic obstacles (traffic vehicles + patrolling street NPCs) for solid collision
+    // Sync moving dynamic obstacles (traffic vehicles + patrolling street NPCs + shop customer queue) for solid collision
     this.dynamicObstaclesScratch.length = 0;
     this.buildings.appendDynamicObstacles(this.dynamicObstaclesScratch);
+    this.shop.appendDynamicObstacles(this.dynamicObstaclesScratch);
     this.vehicles.traffic.appendDynamicObstacles(this.dynamicObstaclesScratch);
     this.physics.setDynamicObstacles(this.dynamicObstaclesScratch);
   }

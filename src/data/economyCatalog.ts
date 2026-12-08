@@ -154,6 +154,11 @@ export const SHOP_SUPPLIER_DELIVERY: SupplierDeliverySpec = {
   ],
 };
 
+export interface CustomerRequestedLine {
+  productId: string;
+  quantity: number;
+}
+
 export interface CustomerDialogueOption {
   id: string;
   labelAr: string;
@@ -167,7 +172,9 @@ export interface ShopCustomerStory {
   id: string;
   nameAr: string;
   roleAr: string;
+  personalityAr?: string;
   requestedItemAr: string;
+  requestedLines?: CustomerRequestedLine[];
   basePriceSdg: number;
   itemPriceSdg: number;
   greetingAr: string;
@@ -184,60 +191,112 @@ export const SHOP_CUSTOMERS: ShopCustomerStory[] = [
     id: 'cust_um_kulthum',
     nameAr: 'أم كلثوم (جارة من الحي)',
     roleAr: 'ربة منزل',
-    requestedItemAr: 'سكر وشاي كيني',
-    basePriceSdg: 650,
-    itemPriceSdg: 650,
+    personalityAr: 'ودودة ومقدّرة للأمانة',
+    requestedItemAr: 'كرتونة شاي كيني + رغيفين خبز طازج',
+    requestedLines: [
+      { productId: 'kenyan_tea', quantity: 1 },
+      { productId: 'fresh_bread', quantity: 2 },
+    ],
+    basePriceSdg: 900,
+    itemPriceSdg: 900,
     greetingAr: 'السلام عليكم يا ولدي، كيف شغلك الجديد؟',
-    dialogueAr: 'محتاجة كيس سكر 2 كيلو وعلبة شاي كيني للبيت سريع الله يبارك فيك.',
+    dialogueAr: 'محتاجة كرتونة شاي كيني ورغيفين خبز طازج للبيت سريع الله يبارك فيك.',
     replyThankAr: 'كتر خيرك يا ولدي وسلمت يداك، ربنا يرزقكم في هذا الدكان الطيب.',
   },
   {
     id: 'cust_mubarak',
     nameAr: 'الأستاذ مبارك (معلم الحي)',
     roleAr: 'معلم متقاعد',
-    requestedItemAr: 'زيت طعام وخبز طازج',
+    personalityAr: 'مهذب ودقيق في الحساب',
+    requestedItemAr: 'قارورة زيت طعام + رغيفين خبز طازج',
+    requestedLines: [
+      { productId: 'cooking_oil', quantity: 1 },
+      { productId: 'fresh_bread', quantity: 2 },
+    ],
+    basePriceSdg: 1100,
+    itemPriceSdg: 1100,
+    greetingAr: 'مرحباً يا بطل، ما شاء الله دكان الحاج بابكر منور.',
+    dialogueAr: 'عاوز قارورة زيت طعام ورغيفين خبز طازجة، كم الحساب يا ابني؟',
+    replyThankAr: 'تفضل الحساب تام. بارك الله في أمانتكم وحسن معاملتكم.',
+  },
+  {
+    id: 'cust_salwa',
+    nameAr: 'سلوى (طالبة جامعية)',
+    roleAr: 'طالبة بالجامعة',
+    personalityAr: 'عجولة وتفضل التحويل البنكي أحياناً',
+    requestedItemAr: 'عصير مانجو كنانة (2) + مياه معدنية (1)',
+    requestedLines: [
+      { productId: 'mango_juice', quantity: 2 },
+      { productId: 'mineral_water', quantity: 1 },
+    ],
     basePriceSdg: 950,
     itemPriceSdg: 950,
-    greetingAr: 'مرحباً يا بطل، ما شاء الله دكان الحاج بابكر منور.',
-    dialogueAr: 'عاوز قارورة زيت طعام و3 أرغفة خبز طازجة، كم الحساب يا ابني؟',
-    replyThankAr: 'تفضل الحساب تام. بارك الله في أمانتكم وحسن معاملتكم.',
+    greetingAr: 'مساء الخير، عندي محاضرة بعد شوية وعاوزة حاجة باردة سريع.',
+    dialogueAr: 'اديني علبتين عصير مانجو كنانة وقارورة مياه معدنية لو سمحت.',
+    replyThankAr: 'تسلم يا غالي، المعاملة عندكم راقية وسريعة!',
+  },
+  {
+    id: 'cust_osman',
+    nameAr: 'العم عثمان (جار السوق)',
+    roleAr: 'حرفي متقاعد',
+    personalityAr: 'بشوش ويحب السؤال عن الأسعار',
+    requestedItemAr: 'علبتي فول مدمس + مشروب غازي كولا',
+    requestedLines: [
+      { productId: 'canned_ful', quantity: 2 },
+      { productId: 'cola_can', quantity: 1 },
+    ],
+    basePriceSdg: 1200,
+    itemPriceSdg: 1200,
+    greetingAr: 'أهلاً بأهل الدكان الطيبين، كيف السوق اليوم؟',
+    dialogueAr: 'جهز لي علبتين فول مدمس وعلبة كولا باردة الله يعافيك.',
+    replyThankAr: 'الله يعطيك العافية، بضاعتكم نضيفة ومرتبة.',
   },
   {
     id: 'cust_awad',
     nameAr: 'عوض (الزبون المفاصل)',
     roleAr: 'زبون عنيد ومفاصل',
-    requestedItemAr: 'شوال دقيق فاخر',
+    personalityAr: 'مفاصل ويحاول تخفيض السعر أو الدين',
+    requestedItemAr: 'شوال أرز بسمتي 5 كجم',
+    requestedLines: [{ productId: 'rice_sack_5kg', quantity: 1 }],
     basePriceSdg: 2400,
     itemPriceSdg: 2400,
     greetingAr: 'يا زول مرحب، وين الحاج بابكر اليوم؟',
     dialogueAr:
-      'شوال الدقيق ده بـ 2400 جنيه كتير شديد! نزّل لي 200 جنيه أو سجّلها لي في الشكك لآخر الشهر.',
+      'شوال الأرز ده بـ 2,400 جنيه كتير شديد! نزّل لي 150 جنيه أو سجّلها لي في الشكك لآخر الشهر.',
     replyThankAr: 'كويس إنكم بتفهموا الزبون! شكراً يا غالي.',
     isHaggler: true,
     hagglerOptions: [
       {
-        id: 'opt_discount',
-        labelAr: 'إعطاء خصم تجاري بسيط (100 ج) لإرضاء الزبون (2,300 ج)',
-        priceSdg: 2300,
-        trustDelta: 3,
-        replyAr: 'عشان خاطرك يا عم عوض عملنا ليك تخفيض 100 جنيه، والحساب 2300 جنيه.',
+        id: 'discount_deal',
+        labelAr: 'تخفيض 150 ج لإرضاء الزبون وكسب عودته (2,250 SDG)',
+        priceSdg: 2250,
+        trustDelta: 2,
+        replyAr: 'عشان خاطرك يا عم عوض عملنا ليك تخفيض 150 جنيه، والحساب 2,250 جنيه كاش.',
         outcome: 'discount',
       },
       {
-        id: 'opt_firm',
-        labelAr: 'التمسك بالسعر الرسمي (2,400 ج) بأدب واحترام نظام المحل',
+        id: 'sell_normal',
+        labelAr: 'التمسك بالسعر الرسمي كاش (2,400 SDG)',
         priceSdg: 2400,
         trustDelta: 5,
-        replyAr: 'والله يا عم عوض دي أسعار الدكان الثابتة وجودة الدقيق ممتازة وما بتتعوض.',
+        replyAr: 'والله يا عم عوض دي أسعار الدكان الثابتة وجودة الأرز ممتازة وما بتتعوض.',
         outcome: 'sale',
       },
       {
-        id: 'opt_reject_credit',
-        labelAr: 'رفض الدين والشكك بلباقة لحماية صندوق الدكان',
-        priceSdg: 2400,
-        trustDelta: 4,
-        replyAr: 'الحاج بابكر موجه بعدم فتح الشكك حالياً يا عمنا، ونتشرف بيك كاش في أي وقت.',
-        outcome: 'sale',
+        id: 'credit_approved',
+        labelAr: 'إعطاء البضاعة بالدين (تسجيل بالدفتر دون استلام نقدي)',
+        priceSdg: 0,
+        trustDelta: -10,
+        replyAr: 'سجّلنا الشوال عليك بالدين يا عم عوض رغم تعليمات الحاج بابكر.',
+        outcome: 'rejected',
+      },
+      {
+        id: 'reject_polite',
+        labelAr: 'رفض التفاوض والدين والاعتذار بلباقة',
+        priceSdg: 0,
+        trustDelta: 3,
+        replyAr: 'المعذرة يا عم عوض، لا يمكننا البيع بأقل من السعر الرسمي أو بالدين حالياً.',
+        outcome: 'rejected',
       },
     ],
   },
@@ -245,33 +304,35 @@ export const SHOP_CUSTOMERS: ShopCustomerStory[] = [
     id: 'cust_thief',
     nameAr: 'شخص مريب (محاولة سرقة)',
     roleAr: 'مشتبه به في السوق',
+    personalityAr: 'مريب ويترقب غفلة العامل',
     requestedItemAr: 'محاولة مد اليد نحو الكاشير',
+    requestedLines: [],
     basePriceSdg: 0,
     itemPriceSdg: 0,
     greetingAr: '...',
     dialogueAr:
-      'أعطيني علبة عصير بسرعة والتفت للرف الخلفي! (يحاول مد يده نحو صندوق الصندوق والدرج)',
+      'أعطيني علبة عصير بسرعة والتفت للرف الخلفي! (يحاول مد يده نحو صندوق المال والدرج)',
     replyThankAr: '',
     isThief: true,
     thiefOptions: [
       {
-        id: 'opt_confront',
+        id: 'confront_thief',
         labelAr: 'صده بحزم ومنعه من الاقتراب من صندوق المال (حماية الأمانة)',
-        trustDelta: 12,
+        trustDelta: 10,
         replyAr: 'ابعد يدك عن الصندوق فوراً! الدكان هنا تحت الأمانة ومحمي بالكامل.',
         outcome: 'thief_fled',
       },
       {
-        id: 'opt_call_police',
+        id: 'call_police',
         labelAr: 'الصراخ والاستنجاد بدورية المرور والشرطة (الملازم خالد)',
-        trustDelta: 16,
+        trustDelta: 12,
         replyAr: 'يا شرطة! يا ملازم خالد! في محاولة سرقة في دكان الحاج بابكر!',
         outcome: 'thief_caught',
       },
       {
-        id: 'opt_call_boss',
+        id: 'shout_boss',
         labelAr: 'النداء على صاحب الدكان (يا حاج بابكر تعال شوف الزول ده!)',
-        trustDelta: 8,
+        trustDelta: 6,
         replyAr: 'يا حاج بابكر! تعال للمحل سريع الزول ده بمد يده في الدرج!',
         outcome: 'thief_fled',
       },
