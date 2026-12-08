@@ -145,6 +145,17 @@ export const ShopSalaryModal: React.FC = () => {
           </div>
         )}
 
+        {activePlayer?.bankAccount ? (
+          <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-600/40 text-xs text-emerald-200 flex items-center justify-between">
+            <span>سيتم إيداع الراتب تلقائياً في حسابك ببنك حسابي:</span>
+            <span className="font-mono font-bold text-amber-300">{activePlayer.bankAccount.accountNumber}</span>
+          </div>
+        ) : (
+          <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-600/40 text-xs text-amber-200">
+            ملاحظة: ليس لديك حساب في بنك حسابي؛ سيتم تسليم الراتب نقداً بيديك. يمكنك فتح حساب في فرع البنك.
+          </div>
+        )}
+
         {/* Debt Reminder & Quick Installment */}
         {currentDebt > 0 && (
           <div className="p-3 rounded-xl bg-red-950/30 border border-red-700/40 space-y-2">

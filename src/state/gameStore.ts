@@ -135,6 +135,10 @@ interface GameStoreState {
   creatorPresetDraft: PolyEditorCustomization | null;
 
   // Actions
+  // Navigation GPS
+  activeNavigationDestinationId: string | null;
+  setActiveNavigationDestination: (id: string | null) => void;
+
   setScreen: (screen: GameScreen) => void;
   setActiveModal: (modal: ActiveModal) => void;
   loginSuccess: (username: string) => void;
@@ -474,6 +478,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   creatorMode: initialPolyPlayer ? 'edit' : 'create',
   creatorPresetDraft: null,
+  activeNavigationDestinationId: null,
+
+  setActiveNavigationDestination: (id) => set({ activeNavigationDestinationId: id }),
 
   setScreen: (screen) => set({ screen }),
   setActiveModal: (activeModal) => set({ activeModal }),
@@ -1797,12 +1804,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     };
 
     set({ shopWork: nextWork });
-    get().earnMoney(totalEarned, 'يومية العمل في بقالة الحاج بابكر');
-    get().updateActivePlayer((prev) => ({
-      ...prev,
-      shopWork: nextWork,
-      xp: prev.xp + 25,
-    }));
+
+    if (player && player.bankAccount) {
+      SaveSystem.depositSalaryToBankAccount(
+        player.playerId,
+        totalEarned,
+        get().dayNumber,
+        get().gameTimeMinutes,
+        player.jobTitle || 'عامل دكان'
+      );
+      get().reloadFromStorage();
+    } else {
+      get().earnMoney(totalEarned, 'يومية العمل في بقالة الحاج بابكر');
+      get().updateActivePlayer((prev) => ({
+        ...prev,
+        shopWork: nextWork,
+        xp: prev.xp + 25,
+      }));
+    }
 
     return {
       ok: true,
